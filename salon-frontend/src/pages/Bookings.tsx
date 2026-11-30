@@ -1,8 +1,16 @@
 import { useEffect, useState } from "react";
+import toast from "react-hot-toast";
 import api from "../api/axios";
 import { getUserRole } from "../auth/authUtils";
 import { usePagination } from "../hooks/usePagination";
 import Pagination from "../components/Pagination";
+import Button from "../components/Button";
+import Badge from "../components/Badge";
+import type { BadgeTone } from "../components/Badge";
+import Modal from "../components/Modal";
+import ActionMenu from "../components/ActionMenu";
+import SearchSelect from "../components/SearchSelect";
+import { useConfirm } from "../components/useConfirm";
 
 interface Booking {
   id: number;
@@ -21,8 +29,22 @@ interface StaffMember { id: number; fullName: string; }
 interface Service     { id: number; name: string; durationMinutes: number; }
 interface Customer    { id: number; fullName: string; phone: string; }
 
+const STATUS_TONE: Record<string, BadgeTone> = {
+  Pending:   "yellow",
+  Confirmed: "blue",
+  Completed: "green",
+  Cancelled: "red",
+};
+
+const formatDate = (iso: string) =>
+  new Date(iso).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
+
+const apiError = (err: unknown, fallback: string) =>
+  (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? fallback;
+
 export default function Bookings() {
   const role = getUserRole();
+  const confirm = useConfirm();
 
   const [bookings,     setBookings]     = useState<Booking[]>([]);
   const [staffList,    setStaffList]    = useState<StaffMember[]>([]);
@@ -33,6 +55,9 @@ export default function Bookings() {
   const [editingId,    setEditingId]    = useState<number | null>(null);
   const [error,        setError]        = useState<string | null>(null);
 
+  const [search,       setSearch]       = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
+
   const [form, setForm] = useState({
     customerId:  0,
     staffId:     0,
@@ -42,8 +67,20 @@ export default function Bookings() {
     notes:       "",
   });
 
-  // Must stay above the early "if (loading) return" below
-  const pager = usePagination(bookings, 10);
+  // Search + status filter first, then pagination splits the result into pages of 10.
+  // Must stay above the early "if (loading) return" below.
+  const filtered = bookings.filter(b => {
+    if (statusFilter !== "All" && b.status !== statusFilter) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    const text = [
+      customers.find(c => c.id === b.customerId)?.fullName,
+      staffList.find(s => s.id === b.staffId)?.fullName,
+      servicesList.find(s => s.id === b.serviceId)?.name,
+    ].join(" ").toLowerCase();
+    return text.includes(q);
+  });
+  const pager = usePagination(filtered, 10);
 
   useEffect(() => { fetchAll(); }, []);
 
@@ -111,64 +148,72 @@ export default function Bookings() {
         await api.post("/bookings", payload);
       }
       setModalOpen(false);
+      toast.success(editingId ? "Booking updated" : "Booking created");
       fetchAll();
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { error?: string } } };
-      setError(axiosErr?.response?.data?.error ?? "Operation failed");
+      setError(apiError(err, "Operation failed"));
     }
   };
 
   const handleConfirm = async (id: number) => {
     try {
       await api.post(`/bookings/${id}/confirm`);
+      toast.success("Booking confirmed");
       fetchAll();
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { error?: string } } };
-      alert(axiosErr?.response?.data?.error ?? "Could not confirm booking");
+      toast.error(apiError(err, "Could not confirm booking"));
     }
   };
 
   const handleComplete = async (id: number) => {
-    if (!confirm("Mark this booking as completed?")) return;
+    const ok = await confirm({
+      title: "Complete booking",
+      message: "Mark this booking as completed?",
+      confirmLabel: "Mark completed",
+      danger: false,
+    });
+    if (!ok) return;
     try {
       await api.post(`/bookings/${id}/complete`);
+      toast.success("Booking completed");
       fetchAll();
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { error?: string } } };
-      alert(axiosErr?.response?.data?.error ?? "Could not complete booking");
+      toast.error(apiError(err, "Could not complete booking"));
     }
   };
 
   const handleCancel = async (id: number) => {
-    if (!confirm("Cancel this booking?")) return;
+    const ok = await confirm({
+      title: "Cancel booking",
+      message: "Cancel this booking? The customer's slot will be released.",
+      confirmLabel: "Cancel booking",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.post(`/bookings/${id}/cancel`);
+      toast.success("Booking cancelled");
       fetchAll();
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { error?: string } } };
-      alert(axiosErr?.response?.data?.error ?? "Could not cancel booking");
+      toast.error(apiError(err, "Could not cancel booking"));
     }
   };
 
   const handleDelete = async (id: number) => {
-    if (!confirm("Delete this booking? This cannot be undone.")) return;
+    const ok = await confirm({
+      title: "Delete booking",
+      message: "Delete this booking? This cannot be undone.",
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     try {
       await api.delete(`/bookings/${id}`);
+      toast.success("Booking deleted");
       fetchAll();
     } catch (err: unknown) {
-      const axiosErr = err as { response?: { data?: { error?: string } } };
-      alert(axiosErr?.response?.data?.error ?? "Delete failed");
+      toast.error(apiError(err, "Delete failed"));
     }
-  };
-
-  const statusBadge = (status: string) => {
-    const map: Record<string, string> = {
-      Pending:   "bg-yellow-100 text-yellow-700",
-      Confirmed: "bg-blue-100 text-blue-700",
-      Completed: "bg-green-100 text-green-700",
-      Cancelled: "bg-red-100 text-red-700",
-    };
-    return map[status] ?? "bg-gray-100 text-gray-600";
   };
 
   const customerName = (id: number) =>
@@ -182,31 +227,27 @@ export default function Bookings() {
 
   const canAct = role === "Owner" || role === "Reception";
 
-  // Shared by the phone cards and the desktop table
-  const actionButtons = (b: Booking) => (
-    <div className="flex gap-2 flex-wrap">
-      {b.status === "Pending" && (
-        <button onClick={() => handleConfirm(b.id)}
-          className="bg-blue-500 text-white px-3 py-2 rounded text-xs hover:bg-blue-600">Confirm</button>
-      )}
-      {b.status === "Confirmed" && (
-        <button onClick={() => handleComplete(b.id)}
-          className="bg-green-600 text-white px-3 py-2 rounded text-xs hover:bg-green-700">Complete</button>
-      )}
-      {(b.status === "Pending" || b.status === "Confirmed") && (
-        <>
-          <button onClick={() => openEdit(b)}
-            className="bg-gray-500 text-white px-3 py-2 rounded text-xs hover:bg-gray-600">Edit</button>
-          <button onClick={() => handleCancel(b.id)}
-            className="bg-orange-500 text-white px-3 py-2 rounded text-xs hover:bg-orange-600">Cancel</button>
-        </>
-      )}
-      {role === "Owner" && (
-        <button onClick={() => handleDelete(b.id)}
-          className="bg-red-500 text-white px-3 py-2 rounded text-xs hover:bg-red-600">Delete</button>
-      )}
-    </div>
-  );
+  // One primary button + a "more" menu. Shared by phone cards and desktop table.
+  const rowActions = (b: Booking) => {
+    const open = b.status === "Pending" || b.status === "Confirmed";
+    return (
+      <div className="flex items-center justify-end gap-2">
+        {b.status === "Pending" && (
+          <Button size="sm" className="min-w-[88px]" onClick={() => handleConfirm(b.id)}>Confirm</Button>
+        )}
+        {b.status === "Confirmed" && (
+          <Button size="sm" className="min-w-[88px]" onClick={() => handleComplete(b.id)}>Complete</Button>
+        )}
+        <ActionMenu
+          items={[
+            { label: "Edit booking",   onClick: () => openEdit(b),        hidden: !open },
+            { label: "Cancel booking", onClick: () => handleCancel(b.id), hidden: !open },
+            { label: "Delete",         onClick: () => handleDelete(b.id), hidden: role !== "Owner", danger: true },
+          ]}
+        />
+      </div>
+    );
+  };
 
   if (loading) return <div className="p-4 md:p-6 text-gray-500">Loading bookings…</div>;
 
@@ -216,82 +257,90 @@ export default function Bookings() {
         <h1 className="text-2xl font-bold">
           {role === "Staff" ? "My Bookings" : "Bookings"}
         </h1>
-        {canAct && (
-          <button
-            onClick={openAdd}
-            className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700"
-          >
-            New Booking
-          </button>
-        )}
+        {canAct && <Button onClick={openAdd}>New Booking</Button>}
+      </div>
+
+      {/* Search + status filter */}
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row">
+        <input
+          type="search"
+          className="w-full sm:max-w-sm border border-gray-300 p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+          placeholder="Search customer, staff or service…"
+          value={search}
+          onChange={e => { setSearch(e.target.value); pager.setPage(1); }}
+        />
+        <select
+          className="border border-gray-300 p-2 rounded text-sm bg-white"
+          value={statusFilter}
+          onChange={e => { setStatusFilter(e.target.value); pager.setPage(1); }}
+        >
+          {["All", "Pending", "Confirmed", "Completed", "Cancelled"].map(s => (
+            <option key={s} value={s}>{s === "All" ? "All statuses" : s}</option>
+          ))}
+        </select>
       </div>
 
       {/* Phones: cards */}
       <div className="md:hidden space-y-3">
         {pager.pageItems.map(b => (
-          <div key={b.id} className="bg-white rounded shadow p-4 text-sm">
+          <div key={b.id} className="bg-white rounded-lg shadow-sm border border-gray-200 p-4 text-sm">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <p className="font-semibold">{customerName(b.customerId)}</p>
+                <p className="font-semibold text-gray-900">{customerName(b.customerId)}</p>
                 <p className="text-gray-500">{serviceName(b.serviceId)} · {staffName(b.staffId)}</p>
               </div>
-              <span className={`text-xs px-2 py-1 rounded-full font-medium ${statusBadge(b.status)}`}>
-                {b.status}
-              </span>
+              <Badge tone={STATUS_TONE[b.status] ?? "gray"}>{b.status}</Badge>
             </div>
             <div className="flex justify-between mt-3 text-gray-700">
               <span>
-                {new Date(b.bookingDate).toLocaleDateString("en-ZA")} ·{" "}
-                {b.startTime.substring(0, 5)}–{b.endTime.substring(0, 5)}
+                {formatDate(b.bookingDate)} · {b.startTime.substring(0, 5)}–{b.endTime.substring(0, 5)}
               </span>
               <span className="font-semibold">R {b.totalPrice.toFixed(2)}</span>
             </div>
-            {canAct && <div className="mt-3">{actionButtons(b)}</div>}
+            {canAct && <div className="mt-3 border-t border-gray-100 pt-3">{rowActions(b)}</div>}
           </div>
         ))}
-        {bookings.length === 0 && (
+        {filtered.length === 0 && (
           <p className="py-8 text-center text-gray-400 text-sm">
-            No bookings yet. Tap "New Booking" to create one.
+            No bookings match your search.
           </p>
         )}
       </div>
 
       {/* Tablet and desktop: table */}
-      <div className="hidden md:block bg-white rounded shadow overflow-x-auto">
-        <table className="w-full">
+      <div className="hidden md:block bg-white rounded-lg border border-gray-200 shadow-sm overflow-x-auto">
+        <table className="w-full min-w-[820px]">
           <thead>
-            <tr className="bg-gray-100 border-b text-left text-sm">
-              <th className="py-3 px-4">Customer</th>
-              <th className="py-3 px-4">Staff</th>
-              <th className="py-3 px-4">Service</th>
-              <th className="py-3 px-4">Date</th>
-              <th className="py-3 px-4">Time</th>
-              <th className="py-3 px-4">Price</th>
-              <th className="py-3 px-4">Status</th>
-              {canAct && <th className="py-3 px-4">Actions</th>}
+            <tr className="bg-brand-50 border-b text-left text-sm text-gray-700">
+              <th className="py-3 px-4 font-semibold">Customer</th>
+              <th className="py-3 px-4 font-semibold">Staff</th>
+              <th className="py-3 px-4 font-semibold">Service</th>
+              <th className="py-3 px-4 font-semibold">Date</th>
+              <th className="py-3 px-4 font-semibold">Time</th>
+              <th className="py-3 px-4 font-semibold">Price</th>
+              <th className="py-3 px-4 font-semibold">Status</th>
+              {canAct && <th className="py-3 px-4 font-semibold text-right">Actions</th>}
             </tr>
           </thead>
           <tbody>
             {pager.pageItems.map(b => (
-              <tr key={b.id} className="border-b hover:bg-gray-50 text-sm">
-                <td className="py-3 px-4">{customerName(b.customerId)}</td>
-                <td className="py-3 px-4">{staffName(b.staffId)}</td>
-                <td className="py-3 px-4">{serviceName(b.serviceId)}</td>
-                <td className="py-3 px-4">{new Date(b.bookingDate).toLocaleDateString("en-ZA")}</td>
-                <td className="py-3 px-4">{b.startTime.substring(0, 5)} – {b.endTime.substring(0, 5)}</td>
-                <td className="py-3 px-4">R {b.totalPrice.toFixed(2)}</td>
-                <td className="py-3 px-4">
-                  <span className={`text-xs px-2 py-1 rounded-full font-medium ${statusBadge(b.status)}`}>
-                    {b.status}
-                  </span>
+              <tr key={b.id} className="border-b border-gray-100 hover:bg-gray-50 text-sm">
+                <td className="py-3 px-4 font-medium text-gray-900">{customerName(b.customerId)}</td>
+                <td className="py-3 px-4 text-gray-600">{staffName(b.staffId)}</td>
+                <td className="py-3 px-4 text-gray-600">{serviceName(b.serviceId)}</td>
+                <td className="py-3 px-4 text-gray-600 whitespace-nowrap">{formatDate(b.bookingDate)}</td>
+                <td className="py-3 px-4 text-gray-600 whitespace-nowrap">
+                  {b.startTime.substring(0, 5)} – {b.endTime.substring(0, 5)}
                 </td>
-                {canAct && <td className="py-3 px-4">{actionButtons(b)}</td>}
+                <td className="py-3 px-4 text-gray-900 whitespace-nowrap">R {b.totalPrice.toFixed(2)}</td>
+                <td className="py-3 px-4"><Badge tone={STATUS_TONE[b.status] ?? "gray"}>{b.status}</Badge></td>
+                {canAct && <td className="py-3 px-4">{rowActions(b)}</td>}
               </tr>
             ))}
-            {bookings.length === 0 && (
+            {filtered.length === 0 && (
               <tr>
                 <td colSpan={8} className="py-8 text-center text-gray-400 text-sm">
-                  No bookings yet. Click "New Booking" to create one.
+                  No bookings match your search.
                 </td>
               </tr>
             )}
@@ -299,125 +348,102 @@ export default function Bookings() {
         </table>
       </div>
 
+      {/* Pagination: works on the filtered list */}
       <Pagination pager={pager} />
 
-      {/* Modal */}
-      {modalOpen && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg p-6 w-full max-w-[460px] max-h-[90vh] overflow-y-auto shadow-xl">
-            <h2 className="text-xl font-bold mb-4">
-              {editingId ? "Edit Booking" : "New Booking"}
-            </h2>
-
-            {error && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
-                {error}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div>
-                <label className="block text-sm font-medium mb-1">Customer *</label>
-                <select
-                  className="w-full border p-2 rounded text-sm"
-                  value={form.customerId || ""}
-                  onChange={e => setForm({ ...form, customerId: Number(e.target.value) })}
-                  required
-                >
-                  <option value="">Select customer…</option>
-                  {customers.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.fullName} — {c.phone}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1">Staff *</label>
-                <select
-                  className="w-full border p-2 rounded text-sm"
-                  value={form.staffId || ""}
-                  onChange={e => setForm({ ...form, staffId: Number(e.target.value) })}
-                  required
-                >
-                  <option value="">Select staff member…</option>
-                  {staffList.map(s => (
-                    <option key={s.id} value={s.id}>{s.fullName}</option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1">Service *</label>
-                <select
-                  className="w-full border p-2 rounded text-sm"
-                  value={form.serviceId || ""}
-                  onChange={e => setForm({ ...form, serviceId: Number(e.target.value) })}
-                  required
-                >
-                  <option value="">Select service…</option>
-                  {servicesList.map(s => (
-                    <option key={s.id} value={s.id}>
-                      {s.name} ({s.durationMinutes} min)
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-medium mb-1">Date *</label>
-                  <input
-                    type="date"
-                    className="w-full border p-2 rounded text-sm"
-                    value={form.bookingDate}
-                    onChange={e => setForm({ ...form, bookingDate: e.target.value })}
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium mb-1">Start Time *</label>
-                  <input
-                    type="time"
-                    className="w-full border p-2 rounded text-sm"
-                    value={form.startTime}
-                    onChange={e => setForm({ ...form, startTime: e.target.value })}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1">Notes</label>
-                <textarea
-                  className="w-full border p-2 rounded text-sm"
-                  rows={2}
-                  value={form.notes}
-                  placeholder="Any notes about this appointment…"
-                  onChange={e => setForm({ ...form, notes: e.target.value })}
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded bg-gray-200 hover:bg-gray-300 text-sm"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded bg-green-600 text-white hover:bg-green-700 text-sm"
-                >
-                  {editingId ? "Update" : "Create Booking"}
-                </button>
-              </div>
-            </form>
+      {/* Add / edit modal */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingId ? "Edit Booking" : "New Booking"}
+      >
+        {error && (
+          <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
+            {error}
           </div>
-        </div>
-      )}
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div>
+            <label className="block text-sm font-medium mb-1">Customer *</label>
+            <SearchSelect
+              placeholder="Search customer by name or phone…"
+              options={customers.map(c => ({ value: c.id, label: `${c.fullName} — ${c.phone}` }))}
+              value={form.customerId}
+              onChange={id => setForm({ ...form, customerId: id })}
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Staff *</label>
+            <select
+              className="w-full border p-2 rounded text-sm"
+              value={form.staffId || ""}
+              onChange={e => setForm({ ...form, staffId: Number(e.target.value) })}
+              required
+            >
+              <option value="">Select staff member…</option>
+              {staffList.map(s => (
+                <option key={s.id} value={s.id}>{s.fullName}</option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Service *</label>
+            <select
+              className="w-full border p-2 rounded text-sm"
+              value={form.serviceId || ""}
+              onChange={e => setForm({ ...form, serviceId: Number(e.target.value) })}
+              required
+            >
+              <option value="">Select service…</option>
+              {servicesList.map(s => (
+                <option key={s.id} value={s.id}>{s.name} ({s.durationMinutes} min)</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-medium mb-1">Date *</label>
+              <input
+                type="date"
+                className="w-full border p-2 rounded text-sm"
+                value={form.bookingDate}
+                onChange={e => setForm({ ...form, bookingDate: e.target.value })}
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Start Time *</label>
+              <input
+                type="time"
+                className="w-full border p-2 rounded text-sm"
+                value={form.startTime}
+                onChange={e => setForm({ ...form, startTime: e.target.value })}
+                required
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">Notes</label>
+            <textarea
+              className="w-full border p-2 rounded text-sm"
+              rows={2}
+              value={form.notes}
+              placeholder="Any notes about this appointment…"
+              onChange={e => setForm({ ...form, notes: e.target.value })}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
+            <Button type="submit">{editingId ? "Update" : "Create Booking"}</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }

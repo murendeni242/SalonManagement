@@ -40,7 +40,7 @@ export default function Login() {
 
         {/* Logo */}
         <div className="text-center mb-8">
-          <div className="w-13 h-13 bg-teal-500 rounded-xl inline-flex items-center justify-center mb-3">
+          <div className="w-13 h-13 bg-brand-500 rounded-xl inline-flex items-center justify-center mb-3">
             <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
               <path d="M6 3a3 3 0 1 0 0 6 3 3 0 0 0 0-6zm12 12a3 3 0 1 0 0 6 3 3 0 0 0 0-6zM20 4L8.12 15.88M14.47 14.48L20 20M8.12 8.12L12 12" />
             </svg>
@@ -89,7 +89,7 @@ export default function Login() {
           <button
             type="submit"
             disabled={loading}
-            className="w-full py-2.5 bg-teal-500 hover:bg-teal-600 disabled:bg-teal-700 disabled:opacity-60 text-white font-bold rounded-lg text-sm transition-colors mt-2"
+            className="w-full py-2.5 bg-brand-500 hover:bg-brand-600 disabled:bg-brand-700 disabled:opacity-60 text-white font-bold rounded-lg text-sm transition-colors mt-2"
           >
             {loading ? "Signing in…" : "Sign In"}
           </button>

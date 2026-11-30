@@ -71,13 +71,13 @@ export default function ChangePassword() {
         </div>
 
         {/* Info banner */}
-        <div className="bg-blue-50 border border-blue-200 rounded px-3 py-2 mb-5 text-sm text-blue-700">
+        <div className="bg-blue-50 border border-blue-200 rounded px-3 py-2 mb-5 text-sm text-blue-800">
           Your current password is the temporary one given to you by the salon owner.
           Choose something only you know.
         </div>
 
         {error && (
-          <div className="bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded mb-4">
+          <div className="bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2 rounded mb-4">
             {error}
           </div>
         )}

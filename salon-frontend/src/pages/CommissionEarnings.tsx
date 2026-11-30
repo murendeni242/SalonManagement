@@ -1,3 +1,4 @@
+import toast from "react-hot-toast";
 import { useEffect, useState, useCallback } from "react";
 import api from "../api/axios";
 import { commissionService } from "../api/commissionService";
@@ -93,7 +94,7 @@ export default function CommissionEarnings() {
       setTimeout(() => setPaySuccess(null), 3000);
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
-      alert(e?.response?.data?.error ?? "Failed to mark commissions as paid.");
+      toast.error(e?.response?.data?.error ?? "Failed to mark commissions as paid.");
     } finally {
       setPaying(null);
     }
@@ -153,24 +154,24 @@ export default function CommissionEarnings() {
       </div>
 
       {/* ── Period totals ───────────────────────────────────────── */}
-      <div className="grid grid-cols-2 lg:grid-cols-3 gap-4">
-        <div className="bg-teal-600 text-white p-5 rounded-lg shadow">
-          <p className="text-xs font-medium opacity-75 uppercase tracking-wide">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="bg-white border border-gray-200 border-l-4 border-l-brand-600 p-5 rounded-lg shadow-sm">
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
             Total Earned (Period)
           </p>
-          <p className="text-2xl font-bold mt-1">{formatCurrency(totalEarnedAll)}</p>
+          <p className="text-2xl font-bold text-gray-900 mt-1">{formatCurrency(totalEarnedAll)}</p>
         </div>
-        <div className="bg-orange-500 text-white p-5 rounded-lg shadow">
-          <p className="text-xs font-medium opacity-75 uppercase tracking-wide">
+        <div className="bg-white border border-gray-200 border-l-4 border-l-brand-600 p-5 rounded-lg shadow-sm">
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
             Total Pending Payout
           </p>
-          <p className="text-2xl font-bold mt-1">{formatCurrency(totalPendingAll)}</p>
+          <p className="text-2xl font-bold text-gray-900 mt-1">{formatCurrency(totalPendingAll)}</p>
         </div>
-        <div className="bg-gray-700 text-white p-5 rounded-lg shadow">
-          <p className="text-xs font-medium opacity-75 uppercase tracking-wide">
+        <div className="bg-white border border-gray-200 border-l-4 border-l-brand-600 p-5 rounded-lg shadow-sm">
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">
             Staff on Commission
           </p>
-          <p className="text-2xl font-bold mt-1">{Object.keys(summaries).length}</p>
+          <p className="text-2xl font-bold text-gray-900 mt-1">{Object.keys(summaries).length}</p>
         </div>
       </div>
 
@@ -178,7 +179,7 @@ export default function CommissionEarnings() {
       <div className="bg-white rounded shadow overflow-x-auto">
         <table className="w-full min-w-[720px] text-sm">
           <thead>
-            <tr className="bg-gray-100 border-b text-left">
+            <tr className="bg-brand-50 border-b text-left">
               <th className="py-3 px-4">Staff Member</th>
               <th className="py-3 px-4">Strategy</th>
               <th className="py-3 px-4">Total Earned</th>
@@ -234,7 +235,7 @@ export default function CommissionEarnings() {
                         <button
                           onClick={() => handleMarkAllPaid(member.id)}
                           disabled={paying === member.id}
-                          className="bg-teal-600 text-white px-3 py-1 rounded text-xs hover:bg-teal-700 disabled:opacity-50"
+                          className="bg-brand-600 text-white px-3 py-1 rounded text-xs hover:bg-brand-700 disabled:opacity-50"
                         >
                           {paying === member.id ? "Processing…" : `Pay R${summary.totalPending.toFixed(2)}`}
                         </button>
@@ -261,7 +262,7 @@ export default function CommissionEarnings() {
 
       {/* ── Info note ──────────────────────────────────────────── */}
       <div className="bg-blue-50 border border-blue-100 rounded-lg px-4 py-3">
-        <p className="text-xs text-blue-700">
+        <p className="text-xs text-blue-800">
           <span className="font-semibold">How payouts work: </span>
           Commissions are calculated automatically when a payment is recorded.
           Click "Pay R…" to mark all pending commissions as paid for a staff member.

@@ -30,9 +30,9 @@ const TYPE_LABELS: Record<CommissionType, string> = {
 };
 
 const TYPE_COLORS: Record<string, string> = {
-  Percentage: "bg-blue-100 text-blue-700",
-  Fixed:      "bg-green-100 text-green-700",
-  Tiered:     "bg-purple-100 text-purple-700",
+  Percentage: "bg-blue-100 text-blue-800",
+  Fixed:      "bg-green-100 text-green-800",
+  Tiered:     "bg-purple-100 text-purple-800",
   None:       "bg-gray-100 text-gray-500",
 };
 
@@ -199,26 +199,26 @@ export default function CommissionSettings() {
         <h1 className="text-2xl font-bold">Commission Settings</h1>
         <p className="text-sm text-gray-500 mt-1">
           Configure how each staff member earns commission on payments.
-          Changes apply to new payments only — historical commissions are not affected.
+          Changes apply to new payments only, historical commissions are not affected.
         </p>
       </div>
 
       {/* ── Strategy legend ─────────────────────────────────────── */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
         <div className="bg-blue-50 border border-blue-100 rounded-lg p-4">
-          <p className="text-sm font-semibold text-blue-700">Percentage</p>
+          <p className="text-sm font-semibold text-blue-800">Percentage</p>
           <p className="text-xs text-blue-600 mt-1">
             Staff earns a fixed % of every payment. Example: 40% of R280 = R112.
           </p>
         </div>
         <div className="bg-green-50 border border-green-100 rounded-lg p-4">
-          <p className="text-sm font-semibold text-green-700">Fixed Amount</p>
+          <p className="text-sm font-semibold text-green-800">Fixed Amount</p>
           <p className="text-xs text-green-600 mt-1">
             Staff earns a flat amount per service regardless of price. Example: R80 per payment.
           </p>
         </div>
         <div className="bg-purple-50 border border-purple-100 rounded-lg p-4">
-          <p className="text-sm font-semibold text-purple-700">Tiered</p>
+          <p className="text-sm font-semibold text-purple-800">Tiered</p>
           <p className="text-xs text-purple-600 mt-1">
             Percentage increases with monthly performance. Resets on the 1st of each month.
           </p>
@@ -229,7 +229,7 @@ export default function CommissionSettings() {
       <div className="bg-white rounded shadow overflow-x-auto">
         <table className="w-full min-w-[560px] text-sm">
           <thead>
-            <tr className="bg-gray-100 border-b text-left">
+            <tr className="bg-brand-50 border-b text-left">
               <th className="py-3 px-4">Staff Member</th>
               <th className="py-3 px-4">Job Role</th>
               <th className="py-3 px-4">Strategy</th>
@@ -261,8 +261,8 @@ export default function CommissionSettings() {
                       onClick={() => openModal(member)}
                       className={`px-3 py-1 rounded text-sm ${
                         rule
-                          ? "bg-blue-500 text-white hover:bg-blue-600"
-                          : "bg-teal-500 text-white hover:bg-teal-600"
+                          ? "bg-brand-600 text-white hover:bg-brand-700"
+                          : "bg-brand-500 text-white hover:bg-brand-600"
                       }`}
                     >
                       {rule ? "Edit Rule" : "Set Rule"}
@@ -293,7 +293,7 @@ export default function CommissionSettings() {
             </p>
 
             {error && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
+              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2 rounded">
                 {error}
               </div>
             )}
@@ -309,7 +309,7 @@ export default function CommissionSettings() {
                     onClick={() => setSelectedType(type)}
                     className={`py-2 rounded border text-sm font-medium transition-colors ${
                       selectedType === type
-                        ? "bg-teal-600 text-white border-teal-600"
+                        ? "bg-brand-600 text-white border-teal-600"
                         : "border-gray-300 hover:bg-gray-50"
                     }`}
                   >
@@ -449,7 +449,7 @@ export default function CommissionSettings() {
                 type="button"
                 onClick={handleSave}
                 disabled={saving}
-                className="px-4 py-2 rounded bg-teal-600 text-white hover:bg-teal-700 text-sm disabled:opacity-50"
+                className="px-4 py-2 rounded bg-brand-600 text-white hover:bg-brand-700 text-sm disabled:opacity-50"
               >
                 {saving ? "Saving…" : "Save Rule"}
               </button>

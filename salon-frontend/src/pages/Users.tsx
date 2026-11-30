@@ -5,6 +5,8 @@
 // - Delete account (with confirmation)
 // - Role badge colours
 
+import toast from "react-hot-toast";
+import { useConfirm } from "../components/useConfirm";
 import { useEffect, useState, useCallback } from "react";
 import api from "../api/axios";
 import { usePagination } from "../hooks/usePagination";
@@ -33,14 +35,15 @@ function formatDateTime(iso: string | null): string {
 }
 
 const ROLE_CLASS: Record<string, string> = {
-  Owner:     "bg-purple-100 text-purple-700",
-  Reception: "bg-blue-100 text-blue-700",
+  Owner:     "bg-purple-100 text-purple-800",
+  Reception: "bg-blue-100 text-blue-800",
   Staff:     "bg-gray-100 text-gray-600",
 };
 
 // ── Main component ─────────────────────────────────────────────────
 
 export default function Users() {
+  const confirm = useConfirm();
   const [users,   setUsers]   = useState<SystemUser[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -100,7 +103,7 @@ export default function Users() {
   // ── Reset password ───────────────────────────────────────────────
 
   const handleResetPassword = async (user: SystemUser) => {
-    if (!confirm(`Reset password for ${user.email}? A new password will be generated.`)) return;
+    if (!await confirm(`Reset password for ${user.email}? A new password will be generated.`)) return;
 
     try {
       const res = await api.post<{ generatedPassword: string }>(
@@ -114,7 +117,7 @@ export default function Users() {
       setCredModalOpen(true);
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
-      alert(e?.response?.data?.error ?? "Password reset failed");
+      toast.error(e?.response?.data?.error ?? "Password reset failed");
     }
   };
 
@@ -124,21 +127,21 @@ export default function Users() {
     const newStatus = user.status === "Active" ? "Inactive" : "Active";
     const verb      = newStatus === "Inactive" ? "deactivate" : "reactivate";
 
-    if (!confirm(`Are you sure you want to ${verb} ${user.email}?`)) return;
+    if (!await confirm(`Are you sure you want to ${verb} ${user.email}?`)) return;
 
     try {
       await api.patch(`/users/${user.id}/status`, { status: newStatus });
       fetchUsers();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
-      alert(e?.response?.data?.error ?? "Status update failed");
+      toast.error(e?.response?.data?.error ?? "Status update failed");
     }
   };
 
   // ── Delete ───────────────────────────────────────────────────────
 
   const handleDelete = async (user: SystemUser) => {
-    if (!confirm(
+    if (!await confirm(
       `Permanently delete ${user.email}?\n\nThis cannot be undone. Their booking history will be kept.`
     )) return;
 
@@ -147,7 +150,7 @@ export default function Users() {
       fetchUsers();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
-      alert(e?.response?.data?.error ?? "Delete failed");
+      toast.error(e?.response?.data?.error ?? "Delete failed");
     }
   };
 
@@ -182,7 +185,7 @@ export default function Users() {
             setCreateError(null);
             setCreateOpen(true);
           }}
-          className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 text-sm flex-shrink-0"
+          className="bg-brand-600 text-white px-4 py-2 rounded hover:bg-brand-700 text-sm flex-shrink-0"
         >
           Create Account
         </button>
@@ -193,7 +196,7 @@ export default function Users() {
         <div className="bg-white rounded shadow overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm">
             <thead>
-              <tr className="bg-gray-100 border-b text-left">
+              <tr className="bg-brand-50 border-b text-left">
                 <th className="py-3 px-4">Email</th>
                 <th className="py-3 px-4">Role</th>
                 <th className="py-3 px-4">Status</th>
@@ -212,7 +215,7 @@ export default function Users() {
                     <div>
                       <span className="font-medium">{user.email}</span>
                       {user.mustChangePassword && (
-                        <span className="ml-2 text-xs bg-amber-100 text-amber-700 px-1.5 py-0.5 rounded">
+                        <span className="ml-2 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
                           Must change password
                         </span>
                       )}
@@ -230,7 +233,7 @@ export default function Users() {
                   <td className="py-3 px-4">
                     <span className={`text-xs px-2 py-1 rounded-full font-medium ${
                       user.status === "Active"
-                        ? "bg-green-100 text-green-700"
+                        ? "bg-green-100 text-green-800"
                         : "bg-red-100 text-red-600"
                     }`}>
                       {user.status}
@@ -249,7 +252,7 @@ export default function Users() {
                     <div className="flex gap-1 flex-wrap">
                       <button
                         onClick={() => handleResetPassword(user)}
-                        className="bg-blue-500 text-white px-2 py-1 rounded text-xs hover:bg-blue-600"
+                        className="bg-brand-600 text-white px-2 py-1 rounded text-xs hover:bg-brand-700"
                         title="Generate a new password"
                       >
                         Reset Password
@@ -259,8 +262,8 @@ export default function Users() {
                         onClick={() => handleToggleStatus(user)}
                         className={`px-2 py-1 rounded text-xs text-white ${
                           user.status === "Active"
-                            ? "bg-orange-500 hover:bg-orange-600"
-                            : "bg-green-600 hover:bg-green-700"
+                            ? "bg-gray-500 hover:bg-gray-600"
+                            : "bg-brand-600 hover:bg-brand-700"
                         }`}
                       >
                         {user.status === "Active" ? "Deactivate" : "Reactivate"}
@@ -301,7 +304,7 @@ export default function Users() {
             </p>
 
             {createError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
+              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2 rounded">
                 {createError}
               </div>
             )}
@@ -354,7 +357,7 @@ export default function Users() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded bg-green-600 text-white hover:bg-green-700 text-sm"
+                  className="px-4 py-2 rounded bg-brand-600 text-white hover:bg-brand-700 text-sm"
                 >
                   Create Account
                 </button>
@@ -374,7 +377,7 @@ export default function Users() {
               <p className="text-amber-800 font-semibold text-sm">
                 ⚠ Save these credentials now
               </p>
-              <p className="text-amber-700 text-xs mt-0.5">
+              <p className="text-amber-800 text-xs mt-0.5">
                 This password will not be shown again. Share it with the user directly.
               </p>
             </div>
@@ -404,7 +407,7 @@ export default function Users() {
                 onClick={copyCredentials}
                 className={`flex-1 py-2 rounded text-sm font-medium transition-colors ${
                   credCopied
-                    ? "bg-green-600 text-white"
+                    ? "bg-brand-600 text-white"
                     : "bg-gray-800 text-white hover:bg-gray-700"
                 }`}
               >
