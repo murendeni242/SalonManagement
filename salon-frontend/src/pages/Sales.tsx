@@ -6,10 +6,12 @@
 // - Void sale (Owner only)
 // - Status badges: Paid | Refunded | Voided
 
+import toast from "react-hot-toast";
 import { useEffect, useState, useCallback } from "react";
 import api from "../api/axios";
 import { usePagination } from "../hooks/usePagination";
 import Pagination from "../components/Pagination";
+import { usePrompt } from "../components/useConfirm";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -73,14 +75,14 @@ function formatDate(iso: string): string {
 }
 
 const STATUS_CLASS: Record<string, string> = {
-  Paid:     "bg-green-100 text-green-700",
-  Refunded: "bg-orange-100 text-orange-700",
+  Paid:     "bg-green-100 text-green-800",
+  Refunded: "bg-orange-100 text-orange-800",
   Voided:   "bg-gray-100 text-gray-500",
 };
 
 const METHOD_COLORS: Record<string, string> = {
   Cash:    "bg-emerald-500",
-  Card:    "bg-blue-500",
+  Card:    "bg-brand-600",
   EFT:     "bg-purple-500",
   Voucher: "bg-amber-500",
 };
@@ -91,6 +93,7 @@ const PAYMENT_METHODS = ["Cash", "Card", "EFT", "Voucher"];
 
 export default function Sales() {
   // Data
+    const askReason = usePrompt();
   const [sales,     setSales]     = useState<Sale[]>([]);
   const [summary,   setSummary]   = useState<SaleSummary | null>(null);
   const [bookings,  setBookings]  = useState<Booking[]>([]);
@@ -237,14 +240,19 @@ export default function Sales() {
   // ── Void ─────────────────────────────────────────────────────────
 
   const handleVoid = async (sale: Sale) => {
-    const reason = prompt("Reason for voiding this sale:");
-    if (reason === null) return; // cancelled
+    const reason = await askReason({
+      title: "Void this sale",
+      label: "Reason for voiding",
+      placeholder: "e.g. Entered by mistake",
+      confirmLabel: "Void sale",
+    });
+    if (reason === null) return;
     try {
       await api.post(`/sales/${sale.id}/void`, { reason: reason || "No reason given" });
       fetchSales();
     } catch (err: unknown) {
       const e = err as { response?: { data?: { error?: string } } };
-      alert(e?.response?.data?.error ?? "Void failed");
+      toast.error(e?.response?.data?.error ?? "Void failed");
     }
   };
 
@@ -260,7 +268,7 @@ export default function Sales() {
         <h1 className="text-2xl font-bold">Sales & Revenue</h1>
         <button
           onClick={openPayModal}
-          className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 text-sm"
+          className="bg-brand-600 text-white px-4 py-2 rounded hover:bg-brand-700 text-sm"
         >
           Record Payment
         </button>
@@ -290,17 +298,17 @@ export default function Sales() {
           <SummaryCard
             label="Total Revenue"
             value={formatCurrency(summary.totalRevenue)}
-            color="bg-green-600"
+            color="bg-brand-600"
           />
           <SummaryCard
             label="Net Revenue"
             value={formatCurrency(summary.netRevenue)}
-            color="bg-blue-600"
+            color="bg-brand-700"
           />
           <SummaryCard
             label="Refunded"
             value={formatCurrency(summary.totalRefunded)}
-            color="bg-orange-500"
+            color="bg-gray-500"
           />
           <SummaryCard
             label="Transactions"
@@ -335,7 +343,7 @@ export default function Sales() {
         <div className="bg-white rounded shadow overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm">
             <thead>
-              <tr className="bg-gray-100 border-b text-left">
+              <tr className="bg-brand-50 border-b text-left">
                 <th className="py-3 px-4">Date & Time</th>
                 <th className="py-3 px-4">Booking</th>
                 <th className="py-3 px-4">Amount</th>
@@ -394,13 +402,13 @@ export default function Sales() {
                         <>
                           <button
                             onClick={() => openRefundModal(sale)}
-                            className="bg-orange-500 text-white px-2 py-1 rounded text-xs hover:bg-orange-600"
+                            className="border border-gray-300 bg-white text-gray-700 px-3 py-1.5 rounded text-xs font-medium hover:bg-gray-50"
                           >
                             Refund
                           </button>
                           <button
                             onClick={() => handleVoid(sale)}
-                            className="bg-gray-400 text-white px-2 py-1 rounded text-xs hover:bg-gray-500"
+                            className="border border-red-300 bg-white text-red-600 px-3 py-1.5 rounded text-xs font-medium hover:bg-red-50"
                           >
                             Void
                           </button>
@@ -431,7 +439,7 @@ export default function Sales() {
             <h2 className="text-xl font-bold mb-4">Record Payment</h2>
 
             {payError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
+              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2 rounded">
                 {payError}
               </div>
             )}
@@ -535,7 +543,7 @@ export default function Sales() {
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-2 rounded bg-green-600 text-white hover:bg-green-700 text-sm"
+                    className="px-4 py-2 rounded bg-brand-600 text-white hover:bg-brand-700 text-sm"
                   >
                     Record Payment
                   </button>
@@ -558,7 +566,7 @@ export default function Sales() {
             </p>
 
             {refundError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
+              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2 rounded">
                 {refundError}
               </div>
             )}
@@ -604,7 +612,7 @@ export default function Sales() {
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded bg-orange-500 text-white hover:bg-orange-600 text-sm"
+                  className="px-4 py-2 rounded bg-brand-600 text-white hover:bg-brand-700 text-sm"
                 >
                   Issue Refund
                 </button>
@@ -619,17 +627,15 @@ export default function Sales() {
 
 // ── Summary card ──────────────────────────────────────────────────
 
-function SummaryCard({
-  label, value, color,
-}: {
+function SummaryCard({ label, value }: {
   label: string;
   value: string | number;
-  color: string;
+  color?: string;
 }) {
   return (
-    <div className={`${color} text-white p-5 rounded-lg shadow`}>
-      <p className="text-xs font-medium opacity-75 uppercase tracking-wide">{label}</p>
-      <p className="text-2xl font-bold mt-1">{value}</p>
+    <div className="bg-white border border-gray-200 border-l-4 border-l-brand-600 rounded-lg p-5 shadow-sm">
+      <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{label}</p>
+      <p className="text-2xl font-bold text-gray-900 mt-1">{value}</p>
     </div>
   );
 }

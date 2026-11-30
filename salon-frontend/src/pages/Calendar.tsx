@@ -1,3 +1,4 @@
+import { useConfirm } from "../components/useConfirm";
 import { useEffect, useState } from "react";
 import api from "../api/axios";
 import { getUserRole } from "../auth/authUtils";
@@ -22,14 +23,14 @@ interface Customer    { id: number; fullName: string; phone: string; }
 // ── Constants ──────────────────────────────────────────────────────
 const STATUS_COLORS: Record<string, { bg: string; text: string; dot: string }> = {
   Pending:   { bg: "bg-amber-100",  text: "text-amber-800",  dot: "bg-amber-400"  },
-  Confirmed: { bg: "bg-blue-100",   text: "text-blue-800",   dot: "bg-blue-500"   },
+  Confirmed: { bg: "bg-blue-100",   text: "text-blue-800",   dot: "bg-brand-600"   },
   Completed: { bg: "bg-green-100",  text: "text-green-800",  dot: "bg-green-500"  },
-  Cancelled: { bg: "bg-red-100",    text: "text-red-700",    dot: "bg-red-400"    },
+  Cancelled: { bg: "bg-red-100",    text: "text-red-800",    dot: "bg-red-400"    },
 };
 
 const STATUS_BLOCK: Record<string, string> = {
   Pending:   "bg-amber-400  text-white",
-  Confirmed: "bg-blue-500   text-white",
+  Confirmed: "bg-brand-600   text-white",
   Completed: "bg-green-500  text-white",
   Cancelled: "bg-red-400    text-white",
 };
@@ -185,7 +186,7 @@ function BookingPopup({
             {booking.status === "Pending" && (
               <button
                 onClick={() => { onConfirm(booking.id); onClose(); }}
-                className="flex-1 py-2 bg-blue-500 hover:bg-blue-600 text-white text-sm font-semibold rounded-lg transition-colors"
+                className="flex-1 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold rounded-lg transition-colors"
               >
                 Confirm
               </button>
@@ -193,7 +194,7 @@ function BookingPopup({
             {booking.status === "Confirmed" && (
               <button
                 onClick={() => { onComplete(booking.id); onClose(); }}
-                className="flex-1 py-2 bg-green-600 hover:bg-green-700 text-white text-sm font-semibold rounded-lg transition-colors"
+                className="flex-1 py-2 bg-brand-600 hover:bg-brand-700 text-white text-sm font-semibold rounded-lg transition-colors"
               >
                 Complete
               </button>
@@ -201,7 +202,7 @@ function BookingPopup({
             {(booking.status === "Pending" || booking.status === "Confirmed") && (
               <button
                 onClick={() => { onCancel(booking.id); onClose(); }}
-                className="flex-1 py-2 bg-orange-500 hover:bg-orange-600 text-white text-sm font-semibold rounded-lg transition-colors"
+                className="flex-1 py-2 bg-gray-500 hover:bg-gray-600 text-white text-sm font-semibold rounded-lg transition-colors"
               >
                 Cancel
               </button>
@@ -262,7 +263,7 @@ function MonthView({
               {/* Day number */}
               <div className={`w-7 h-7 flex items-center justify-center rounded-full text-sm font-semibold mb-1
                 ${isToday
-                  ? "bg-teal-500 text-white"
+                  ? "bg-brand-500 text-white"
                   : isMonth ? "text-gray-800" : "text-gray-300"
                 }`}>
                 {day.getDate()}
@@ -415,6 +416,7 @@ function WeekView({
 
 // ── Main Calendar ──────────────────────────────────────────────────
 export default function Calendar() {
+  const confirm = useConfirm();
   const role  = getUserRole();
   const now   = new Date();
   const today = dateKey(now);
@@ -459,7 +461,7 @@ export default function Calendar() {
     fetchData();
   };
   const handleCancel = async (id: number) => {
-    if (!confirm("Cancel this booking?")) return;
+    if (!await confirm("Cancel this booking?")) return;
     await api.post(`/bookings/${id}/cancel`);
     fetchData();
   };

@@ -1,12 +1,19 @@
-// Full CRUD + search + profile view
-// - List all customers with search by name or phone
-// - Add / Edit / Delete (soft delete)
-// - Click a customer → profile panel (side panel on desktop, full screen on phones)
+// Customers: search + pagination + profile panel
+// - Search by name or phone (server search, debounced)
+// - Add / Edit / Delete (soft delete) via the ⋯ menu
+// - Click a row → profile panel (side panel on desktop, full screen on phones)
 import { useEffect, useState, useCallback } from "react";
+import toast from "react-hot-toast";
 import api from "../api/axios";
 import { getUserRole } from "../auth/authUtils";
 import { usePagination } from "../hooks/usePagination";
 import Pagination from "../components/Pagination";
+import Button from "../components/Button";
+import Badge from "../components/Badge";
+import type { BadgeTone } from "../components/Badge";
+import Modal from "../components/Modal";
+import ActionMenu from "../components/ActionMenu";
+import { useConfirm } from "../components/useConfirm";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -55,17 +62,22 @@ function formatCurrency(amount: number): string {
   return `R ${amount.toFixed(2)}`;
 }
 
-const STATUS_CLASS: Record<string, string> = {
-  Pending:   "bg-yellow-100 text-yellow-700",
-  Confirmed: "bg-blue-100 text-blue-700",
-  Completed: "bg-green-100 text-green-700",
-  Cancelled: "bg-red-100 text-red-700",
+const STATUS_TONE: Record<string, BadgeTone> = {
+  Pending:   "yellow",
+  Confirmed: "blue",
+  Completed: "green",
+  Cancelled: "red",
 };
+
+const apiError = (err: unknown, fallback: string) =>
+  (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? fallback;
 
 // ── Main component ─────────────────────────────────────────────────
 
 export default function Customers() {
   const role = getUserRole();
+  const confirm = useConfirm();
+  const canAct = role === "Owner" || role === "Reception";
 
   // List state
   const [customers,       setCustomers]       = useState<Customer[]>([]);
@@ -99,6 +111,7 @@ export default function Customers() {
   });
 
   // Display list (search results or full list) + pagination
+  // Must stay above "if (loading) return"
   const displayList = searchResults ?? customers;
   const pager = usePagination(displayList, 10);
 
@@ -116,7 +129,7 @@ export default function Customers() {
 
   useEffect(() => { fetchCustomers(); }, [fetchCustomers]);
 
-  // Search — fires when query >= 2 chars, clears when empty
+  // Search: fires when query >= 2 chars, clears when empty
   useEffect(() => {
     if (searchQuery.length === 0) {
       setSearchResults(null);
@@ -172,15 +185,21 @@ export default function Customers() {
     setModalOpen(true);
   };
 
-  const handleDelete = async (id: number) => {
-    if (!confirm("Delete this customer? Their booking history will be kept.")) return;
+  const handleDelete = async (c: Customer) => {
+    const ok = await confirm({
+      title: "Delete customer",
+      message: `Delete ${c.fullName}? Their booking history will be kept.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
     try {
-      await api.delete(`/customers/${id}`);
-      if (selectedId === id) setSelectedId(null);
+      await api.delete(`/customers/${c.id}`);
+      if (selectedId === c.id) setSelectedId(null);
+      toast.success("Customer deleted");
       fetchCustomers();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      alert(e?.response?.data?.error ?? "Delete failed");
+      toast.error(apiError(err, "Delete failed"));
     }
   };
 
@@ -206,12 +225,13 @@ export default function Customers() {
         await api.post("/customers", payload);
       }
       setModalOpen(false);
+      toast.success(editingId ? "Customer updated" : "Customer added");
       fetchCustomers();
       setSearchQuery("");
       setSearchResults(null);
+      pager.setPage(1);
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      setModalError(e?.response?.data?.error ?? "Operation failed");
+      setModalError(apiError(err, "Operation failed"));
     }
   };
 
@@ -220,13 +240,12 @@ export default function Customers() {
     setNotesSaving(true);
     try {
       await api.patch(`/customers/${selectedId}/notes`, { notes: notesValue || null });
-      // Refresh profile
       const res = await api.get<CustomerProfile>(`/customers/${selectedId}/profile`);
       setProfile(res.data);
       setEditingNotes(false);
+      toast.success("Notes saved");
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      alert(e?.response?.data?.error ?? "Could not save notes");
+      toast.error(apiError(err, "Could not save notes"));
     } finally {
       setNotesSaving(false);
     }
@@ -237,30 +256,23 @@ export default function Customers() {
   if (loading) return <div className="p-4 md:p-6 text-gray-500">Loading customers…</div>;
 
   return (
-    <div className="flex md:h-screen md:overflow-hidden">
+    <div className="flex md:h-[calc(100vh-60px)] md:overflow-hidden">
 
-      {/* ── Left panel — list ───────────────────────────────────── */}
-      <div className={`flex flex-col ${selectedId ? "w-full md:w-1/2" : "w-full"} transition-all duration-200`}>
+      {/* ── Left panel: list ───────────────────────────────────── */}
+      <div className={`flex flex-col min-w-0 ${selectedId ? "w-full md:w-1/2" : "w-full"} transition-all duration-200`}>
 
         {/* Header */}
         <div className="flex items-center justify-between p-4 md:p-6 pb-4">
           <h1 className="text-2xl font-bold">Customers</h1>
-          {(role === "Owner" || role === "Reception") && (
-            <button
-              onClick={openAdd}
-              className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 text-sm"
-            >
-              Add Customer
-            </button>
-          )}
+          {canAct && <Button onClick={openAdd}>Add Customer</Button>}
         </div>
 
         {/* Search bar */}
         <div className="px-4 md:px-6 pb-4">
           <div className="relative">
             <input
-              type="text"
-              className="w-full border p-2 pl-9 rounded text-sm"
+              type="search"
+              className="w-full border border-gray-300 p-2 pl-9 rounded text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               placeholder="Search by name or phone number…"
               value={searchQuery}
               onChange={e => { setSearchQuery(e.target.value); pager.setPage(1); }}
@@ -271,10 +283,10 @@ export default function Customers() {
             )}
           </div>
           {searchResults !== null && (
-            <p className="text-xs text-gray-400 mt-1">
+            <p className="text-xs text-gray-500 mt-1">
               {searchResults.length} result{searchResults.length !== 1 ? "s" : ""} for "{searchQuery}"
               <button
-                className="ml-2 text-blue-500 hover:underline"
+                className="ml-2 text-brand-700 hover:underline"
                 onClick={() => { setSearchQuery(""); setSearchResults(null); pager.setPage(1); }}
               >
                 Clear
@@ -283,53 +295,41 @@ export default function Customers() {
           )}
         </div>
 
-        {/* Table */}
+        {/* Table + pager */}
         <div className="flex-1 md:overflow-y-auto px-4 md:px-6 pb-6">
-          <div className="bg-white rounded shadow overflow-x-auto">
+          <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-x-auto">
             <table className="w-full min-w-[640px] text-sm">
               <thead>
-                <tr className="bg-gray-100 border-b text-left">
-                  <th className="py-3 px-4">Name</th>
-                  <th className="py-3 px-4">Phone</th>
-                  <th className="py-3 px-4">Email</th>
-                  <th className="py-3 px-4">Last Visit</th>
-                  {(role === "Owner" || role === "Reception") && (
-                    <th className="py-3 px-4">Actions</th>
-                  )}
+                <tr className="bg-brand-50 border-b text-left text-gray-700">
+                  <th className="py-3 px-4 font-semibold">Name</th>
+                  <th className="py-3 px-4 font-semibold">Phone</th>
+                  <th className="py-3 px-4 font-semibold">Email</th>
+                  <th className="py-3 px-4 font-semibold">Last Visit</th>
+                  {canAct && <th className="py-3 px-4 font-semibold text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody>
                 {pager.pageItems.map(c => (
                   <tr
                     key={c.id}
-                    className={`border-b cursor-pointer transition-colors ${
-                      selectedId === c.id
-                        ? "bg-blue-50"
-                        : "hover:bg-gray-50"
+                    className={`border-b border-gray-100 cursor-pointer transition-colors ${
+                      selectedId === c.id ? "bg-brand-50" : "hover:bg-gray-50"
                     }`}
                     onClick={() => setSelectedId(c.id === selectedId ? null : c.id)}
                   >
-                    <td className="py-3 px-4 font-medium">{c.fullName}</td>
-                    <td className="py-3 px-4 text-gray-600">{c.phone}</td>
+                    <td className="py-3 px-4 font-medium text-gray-900">{c.fullName}</td>
+                    <td className="py-3 px-4 text-gray-600 whitespace-nowrap">{c.phone}</td>
                     <td className="py-3 px-4 text-gray-500">{c.email ?? "—"}</td>
                     <td className="py-3 px-4 text-gray-500 whitespace-nowrap">{formatDate(c.lastVisitAt)}</td>
-                    {(role === "Owner" || role === "Reception") && (
+                    {canAct && (
                       <td className="py-3 px-4" onClick={e => e.stopPropagation()}>
-                        <div className="flex gap-1">
-                          <button
-                            onClick={() => openEdit(c)}
-                            className="bg-blue-500 text-white px-3 py-1.5 rounded text-xs hover:bg-blue-600"
-                          >
-                            Edit
-                          </button>
-                          {role === "Owner" && (
-                            <button
-                              onClick={() => handleDelete(c.id)}
-                              className="bg-red-500 text-white px-3 py-1.5 rounded text-xs hover:bg-red-600"
-                            >
-                              Delete
-                            </button>
-                          )}
+                        <div className="flex justify-end">
+                          <ActionMenu
+                            items={[
+                              { label: "Edit customer", onClick: () => openEdit(c) },
+                              { label: "Delete",        onClick: () => handleDelete(c), hidden: role !== "Owner", danger: true },
+                            ]}
+                          />
                         </div>
                       </td>
                     )}
@@ -340,7 +340,7 @@ export default function Customers() {
                     <td colSpan={5} className="py-8 text-center text-gray-400">
                       {searchResults !== null
                         ? `No customers found matching "${searchQuery}"`
-                        : "No customers yet. Click \"Add Customer\" to get started."}
+                        : 'No customers yet. Click "Add Customer" to get started.'}
                     </td>
                   </tr>
                 )}
@@ -352,15 +352,15 @@ export default function Customers() {
         </div>
       </div>
 
-      {/* ── Right panel — profile (full screen on phones) ───────── */}
+      {/* ── Right panel: profile (full screen on phones) ───────── */}
       {selectedId && (
         <div className="fixed inset-0 z-40 md:static md:z-auto w-full md:w-1/2 border-l bg-white overflow-y-auto flex flex-col">
 
-          {/* Close button */}
           <div className="flex items-center justify-between px-4 md:px-6 py-4 border-b">
             <h2 className="text-lg font-bold">Customer Profile</h2>
             <button
               onClick={() => setSelectedId(null)}
+              aria-label="Close profile"
               className="text-gray-400 hover:text-gray-600 text-xl leading-none px-2"
             >
               ✕
@@ -378,11 +378,10 @@ export default function Customers() {
                   Personal Details
                 </h3>
                 <div className="space-y-2 text-sm">
-                  <Row label="Full Name"    value={profile.customer.fullName} />
-                  <Row label="Phone"        value={profile.customer.phone} />
-                  <Row label="Email"        value={profile.customer.email ?? "Not provided"} />
-                  <Row label="Date of Birth"
-                       value={formatDate(profile.customer.dateOfBirth)} />
+                  <Row label="Full Name"     value={profile.customer.fullName} />
+                  <Row label="Phone"         value={profile.customer.phone} />
+                  <Row label="Email"         value={profile.customer.email ?? "Not provided"} />
+                  <Row label="Date of Birth" value={formatDate(profile.customer.dateOfBirth)} />
                 </div>
               </div>
 
@@ -392,32 +391,17 @@ export default function Customers() {
                   Visit Summary
                 </h3>
                 <div className="grid grid-cols-3 gap-3">
-                  <StatBox
-                    label="Total Visits"
-                    value={profile.totalVisits}
-                    color="bg-blue-50 text-blue-700"
-                  />
-                  <StatBox
-                    label="Total Spent"
-                    value={formatCurrency(profile.totalSpent)}
-                    color="bg-green-50 text-green-700"
-                  />
+                  <StatBox label="Total Visits" value={profile.totalVisits} />
+                  <StatBox label="Total Spent"  value={formatCurrency(profile.totalSpent)} />
                   <StatBox
                     label="Days Since Visit"
                     value={profile.daysSinceLastVisit ?? "Never"}
-                    color={
-                      profile.daysSinceLastVisit === null
-                        ? "bg-gray-50 text-gray-500"
-                        : profile.daysSinceLastVisit > 90
-                        ? "bg-red-50 text-red-600"
-                        : "bg-amber-50 text-amber-700"
-                    }
+                    warn={profile.daysSinceLastVisit !== null && profile.daysSinceLastVisit > 90}
                   />
                 </div>
-                {profile.daysSinceLastVisit !== null &&
-                 profile.daysSinceLastVisit > 90 && (
-                  <p className="mt-2 text-xs text-red-500 font-medium">
-                    ⚠ Lapsed customer — last visit was over 90 days ago
+                {profile.daysSinceLastVisit !== null && profile.daysSinceLastVisit > 90 && (
+                  <p className="mt-2 text-xs text-red-600 font-medium">
+                    ⚠ Lapsed customer: last visit was over 90 days ago
                   </p>
                 )}
               </div>
@@ -428,13 +412,13 @@ export default function Customers() {
                   <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
                     Notes / Allergies / Formulas
                   </h3>
-                  {!editingNotes && (role === "Owner" || role === "Reception") && (
+                  {!editingNotes && canAct && (
                     <button
                       onClick={() => {
                         setNotesValue(profile.customer.notes ?? "");
                         setEditingNotes(true);
                       }}
-                      className="text-xs text-blue-500 hover:underline"
+                      className="text-xs text-brand-700 hover:underline"
                     >
                       Edit
                     </button>
@@ -451,19 +435,12 @@ export default function Customers() {
                       placeholder="Allergies, colour formulas, preferences…"
                     />
                     <div className="flex gap-2">
-                      <button
-                        onClick={handleSaveNotes}
-                        disabled={notesSaving}
-                        className="bg-green-600 text-white px-3 py-1.5 rounded text-xs hover:bg-green-700 disabled:opacity-60"
-                      >
+                      <Button size="sm" onClick={handleSaveNotes} disabled={notesSaving}>
                         {notesSaving ? "Saving…" : "Save Notes"}
-                      </button>
-                      <button
-                        onClick={() => setEditingNotes(false)}
-                        className="bg-gray-200 px-3 py-1.5 rounded text-xs hover:bg-gray-300"
-                      >
+                      </Button>
+                      <Button size="sm" variant="secondary" onClick={() => setEditingNotes(false)}>
                         Cancel
-                      </button>
+                      </Button>
                     </div>
                   </div>
                 ) : (
@@ -492,22 +469,12 @@ export default function Customers() {
                         className="flex items-center justify-between bg-gray-50 rounded px-3 py-2 text-sm border border-gray-100"
                       >
                         <div>
-                          <span className="font-medium">
-                            {formatDate(b.bookingDate)}
-                          </span>
-                          <span className="text-gray-400 ml-2 text-xs">
-                            {b.startTime.substring(0, 5)}
-                          </span>
+                          <span className="font-medium">{formatDate(b.bookingDate)}</span>
+                          <span className="text-gray-400 ml-2 text-xs">{b.startTime.substring(0, 5)}</span>
                         </div>
                         <div className="flex items-center gap-3">
-                          <span className="text-gray-600">
-                            {formatCurrency(b.totalPrice)}
-                          </span>
-                          <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${
-                            STATUS_CLASS[b.status] ?? "bg-gray-100 text-gray-500"
-                          }`}>
-                            {b.status}
-                          </span>
+                          <span className="text-gray-600">{formatCurrency(b.totalPrice)}</span>
+                          <Badge tone={STATUS_TONE[b.status] ?? "gray"}>{b.status}</Badge>
                         </div>
                       </div>
                     ))}
@@ -520,111 +487,96 @@ export default function Customers() {
         </div>
       )}
 
-      {/* ── Add/Edit Modal ──────────────────────────────────────── */}
-      {modalOpen && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg p-6 w-full max-w-[460px] max-h-[90vh] overflow-y-auto shadow-xl">
-            <h2 className="text-xl font-bold mb-4">
-              {editingId ? "Edit Customer" : "Add Customer"}
-            </h2>
-
-            {modalError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
-                {modalError}
-              </div>
-            )}
-
-            <form onSubmit={handleSubmit} className="space-y-3">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-sm font-medium mb-1">First Name *</label>
-                  <input
-                    className="w-full border p-2 rounded text-sm"
-                    value={form.firstName}
-                    onChange={e => setForm({ ...form, firstName: e.target.value })}
-                    required
-                  />
-                </div>
-                <div>
-                  <label className="block text-sm font-medium mb-1">Last Name *</label>
-                  <input
-                    className="w-full border p-2 rounded text-sm"
-                    value={form.lastName}
-                    onChange={e => setForm({ ...form, lastName: e.target.value })}
-                    required
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Phone * <span className="font-normal text-gray-400">(primary lookup)</span>
-                </label>
-                <input
-                  className="w-full border p-2 rounded text-sm"
-                  value={form.phone}
-                  onChange={e => setForm({ ...form, phone: e.target.value })}
-                  placeholder="e.g. 0821234567"
-                  required
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Email <span className="font-normal text-gray-400">(optional)</span>
-                </label>
-                <input
-                  type="email"
-                  className="w-full border p-2 rounded text-sm"
-                  value={form.email}
-                  onChange={e => setForm({ ...form, email: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Date of Birth <span className="font-normal text-gray-400">(optional)</span>
-                </label>
-                <input
-                  type="date"
-                  className="w-full border p-2 rounded text-sm"
-                  value={form.dateOfBirth}
-                  onChange={e => setForm({ ...form, dateOfBirth: e.target.value })}
-                />
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Notes / Allergies <span className="font-normal text-gray-400">(optional)</span>
-                </label>
-                <textarea
-                  className="w-full border p-2 rounded text-sm"
-                  rows={3}
-                  value={form.notes}
-                  placeholder="Allergies, colour formulas, preferences…"
-                  onChange={e => setForm({ ...form, notes: e.target.value })}
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setModalOpen(false)}
-                  className="px-4 py-2 rounded bg-gray-200 hover:bg-gray-300 text-sm"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded bg-green-600 text-white hover:bg-green-700 text-sm"
-                >
-                  {editingId ? "Update" : "Add Customer"}
-                </button>
-              </div>
-            </form>
+      {/* ── Add / Edit modal ───────────────────────────────────── */}
+      <Modal
+        open={modalOpen}
+        onClose={() => setModalOpen(false)}
+        title={editingId ? "Edit Customer" : "Add Customer"}
+      >
+        {modalError && (
+          <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
+            {modalError}
           </div>
-        </div>
-      )}
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-sm font-medium mb-1">First Name *</label>
+              <input
+                className="w-full border p-2 rounded text-sm"
+                value={form.firstName}
+                onChange={e => setForm({ ...form, firstName: e.target.value })}
+                required
+              />
+            </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Last Name *</label>
+              <input
+                className="w-full border p-2 rounded text-sm"
+                value={form.lastName}
+                onChange={e => setForm({ ...form, lastName: e.target.value })}
+                required
+              />
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">
+              Phone * <span className="font-normal text-gray-400">(primary lookup)</span>
+            </label>
+            <input
+              className="w-full border p-2 rounded text-sm"
+              value={form.phone}
+              onChange={e => setForm({ ...form, phone: e.target.value })}
+              placeholder="e.g. 0821234567"
+              required
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">
+              Email <span className="font-normal text-gray-400">(optional)</span>
+            </label>
+            <input
+              type="email"
+              className="w-full border p-2 rounded text-sm"
+              value={form.email}
+              onChange={e => setForm({ ...form, email: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">
+              Date of Birth <span className="font-normal text-gray-400">(optional)</span>
+            </label>
+            <input
+              type="date"
+              className="w-full border p-2 rounded text-sm"
+              value={form.dateOfBirth}
+              onChange={e => setForm({ ...form, dateOfBirth: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className="block text-sm font-medium mb-1">
+              Notes / Allergies <span className="font-normal text-gray-400">(optional)</span>
+            </label>
+            <textarea
+              className="w-full border p-2 rounded text-sm"
+              rows={3}
+              value={form.notes}
+              placeholder="Allergies, colour formulas, preferences…"
+              onChange={e => setForm({ ...form, notes: e.target.value })}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setModalOpen(false)}>Cancel</Button>
+            <Button type="submit">{editingId ? "Update" : "Add Customer"}</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
@@ -641,15 +593,17 @@ function Row({ label, value }: { label: string; value: string }) {
 }
 
 function StatBox({
-  label, value, color,
+  label, value, warn = false,
 }: {
   label: string;
   value: string | number;
-  color: string;
+  warn?: boolean;
 }) {
   return (
-    <div className={`${color} rounded-lg p-3 text-center`}>
-      <p className="text-xs opacity-70 mb-1">{label}</p>
+    <div className={`rounded-lg p-3 text-center border ${
+      warn ? "bg-red-50 border-red-200 text-red-700" : "bg-white border-gray-200 text-gray-900"
+    }`}>
+      <p className="text-xs text-gray-500 mb-1">{label}</p>
       <p className="text-lg font-bold">{value}</p>
     </div>
   );

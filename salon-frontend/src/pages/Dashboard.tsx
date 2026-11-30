@@ -58,7 +58,7 @@ const STATUS_COLORS: Record<string, string> = {
 };
 
 const BAR_COLOR   = "#1a1a1a";
-const LINE_COLOR  = "#22c55e";
+const LINE_COLOR = "#1a9a93";
 
 // ── Formatters ─────────────────────────────────────────────────────
 
@@ -152,7 +152,7 @@ export default function Dashboard() {
       <div className="p-4 md:p-6">
         <h1 className="text-2xl font-bold mb-6">Dashboard</h1>
         <div className="grid grid-cols-2 gap-4 max-w-sm">
-          <StatCard label="Bookings Today" value={simpleStats.bookingsToday} color="bg-blue-600" />
+          <StatCard label="Bookings Today" value={simpleStats.bookingsToday} color="bg-brand-700" />
           <StatCard label="Upcoming"       value={simpleStats.upcoming}      color="bg-purple-600" />
         </div>
       </div>
@@ -170,7 +170,7 @@ export default function Dashboard() {
 
   if (error || !analytics) return (
     <div className="p-4 md:p-6">
-      <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+      <div className="bg-red-50 border border-red-200 text-red-800 rounded-lg px-4 py-3 text-sm">
         {error ?? "No data available."}
       </div>
     </div>
@@ -209,8 +209,8 @@ export default function Dashboard() {
 
       {/* Summary cards */}
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-4">
-        <StatCard label="Total Revenue"    value={`R ${summary.totalRevenue.toFixed(0)}`}     color="bg-green-600" />
-        <StatCard label="Net Avg / Booking" value={`R ${summary.avgBookingValue.toFixed(0)}`} color="bg-blue-600" />
+        <StatCard label="Total Revenue"    value={`R ${summary.totalRevenue.toFixed(0)}`}     color="bg-brand-600" />
+        <StatCard label="Net Avg / Booking" value={`R ${summary.avgBookingValue.toFixed(0)}`} color="bg-brand-700" />
         <StatCard label="Total Bookings"   value={summary.totalBookings}                       color="bg-purple-600" />
         <StatCard label="Completed"        value={summary.completedBookings}                   color="bg-gray-800" />
         <StatCard label="New Customers"    value={summary.newCustomers}                        color="bg-amber-500" />
@@ -370,15 +370,15 @@ export default function Dashboard() {
 
 // ── Small reusable components ──────────────────────────────────────
 
-function StatCard({ label, value, color }: {
+function StatCard({ label, value }: {
   label: string;
   value: string | number;
-  color: string;
+  color?: string;
 }) {
   return (
-    <div className={`${color} text-white rounded-xl p-4 shadow-sm`}>
-      <p className="text-xs font-medium opacity-75 uppercase tracking-wide">{label}</p>
-      <p className="text-2xl font-bold mt-1">{value}</p>
+    <div className="bg-white border border-gray-200 border-l-4 border-l-brand-600 rounded-lg p-4 shadow-sm">
+      <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{label}</p>
+      <p className="text-2xl font-bold text-gray-900 mt-1">{value}</p>
     </div>
   );
 }

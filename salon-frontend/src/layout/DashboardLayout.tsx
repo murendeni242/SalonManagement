@@ -79,7 +79,7 @@ export default function DashboardLayout({ children }: { children: ReactNode }) {
               <p className="hidden sm:block text-[0.72rem] text-gray-400">{today}</p>
             </div>
           </div>
-          <div className="w-8 h-8 flex-shrink-0 rounded-full bg-teal-500 text-white text-xs font-bold flex items-center justify-center">
+          <div className="w-8 h-8 flex-shrink-0 rounded-full bg-brand-500 text-white text-xs font-bold flex items-center justify-center">
             {initials}
           </div>
         </header>
