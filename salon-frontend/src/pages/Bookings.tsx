@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import toast from "react-hot-toast";
-import api from "../api/axios";
 import { getUserRole } from "../auth/authUtils";
+import { useBookings } from "../hooks/useBookings";
 import { usePagination } from "../hooks/usePagination";
+import { apiError, formatCurrency, formatDate, formatTime } from "../utils/format";
+import type { Booking } from "../types";
 import Pagination from "../components/Pagination";
 import Button from "../components/Button";
 import Badge from "../components/Badge";
@@ -12,23 +14,6 @@ import ActionMenu from "../components/ActionMenu";
 import SearchSelect from "../components/SearchSelect";
 import { useConfirm } from "../components/useConfirm";
 
-interface Booking {
-  id: number;
-  customerId: number;
-  staffId: number;
-  serviceId: number;
-  bookingDate: string;
-  startTime: string;
-  endTime: string;
-  totalPrice: number;
-  status: string;
-  notes: string | null;
-}
-
-interface StaffMember { id: number; fullName: string; }
-interface Service     { id: number; name: string; durationMinutes: number; }
-interface Customer    { id: number; fullName: string; phone: string; }
-
 const STATUS_TONE: Record<string, BadgeTone> = {
   Pending:   "yellow",
   Confirmed: "blue",
@@ -36,76 +21,52 @@ const STATUS_TONE: Record<string, BadgeTone> = {
   Cancelled: "red",
 };
 
-const formatDate = (iso: string) =>
-  new Date(iso).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" });
-
-const apiError = (err: unknown, fallback: string) =>
-  (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? fallback;
+const EMPTY_FORM = {
+  customerId:  0,
+  staffId:     0,
+  serviceId:   0,
+  bookingDate: "",
+  startTime:   "09:00",
+  notes:       "",
+};
 
 export default function Bookings() {
-  const role = getUserRole();
+  const role    = getUserRole();
   const confirm = useConfirm();
+  const canAct  = role === "Owner" || role === "Reception";
 
-  const [bookings,     setBookings]     = useState<Booking[]>([]);
-  const [staffList,    setStaffList]    = useState<StaffMember[]>([]);
-  const [servicesList, setServicesList] = useState<Service[]>([]);
-  const [customers,    setCustomers]    = useState<Customer[]>([]);
-  const [loading,      setLoading]      = useState(true);
+  const {
+    bookings, staff, services, customers,
+    loading, loadError,
+    customerName, staffName, serviceName,
+    saveBooking, confirmBooking, completeBooking, cancelBooking, deleteBooking,
+  } = useBookings();
+
+  // UI state only
   const [modalOpen,    setModalOpen]    = useState(false);
   const [editingId,    setEditingId]    = useState<number | null>(null);
   const [error,        setError]        = useState<string | null>(null);
-
   const [search,       setSearch]       = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
-
-  const [form, setForm] = useState({
-    customerId:  0,
-    staffId:     0,
-    serviceId:   0,
-    bookingDate: "",
-    startTime:   "09:00",
-    notes:       "",
-  });
+  const [form,         setForm]         = useState(EMPTY_FORM);
 
   // Search + status filter first, then pagination splits the result into pages of 10.
-  // Must stay above the early "if (loading) return" below.
+  // Must stay above the early returns below.
   const filtered = bookings.filter(b => {
     if (statusFilter !== "All" && b.status !== statusFilter) return false;
     const q = search.trim().toLowerCase();
     if (!q) return true;
-    const text = [
-      customers.find(c => c.id === b.customerId)?.fullName,
-      staffList.find(s => s.id === b.staffId)?.fullName,
-      servicesList.find(s => s.id === b.serviceId)?.name,
-    ].join(" ").toLowerCase();
-    return text.includes(q);
+    const text = `${customerName(b.customerId)} ${staffName(b.staffId)} ${serviceName(b.serviceId)}`;
+    return text.toLowerCase().includes(q);
   });
   const pager = usePagination(filtered, 10);
 
-  useEffect(() => { fetchAll(); }, []);
-
-  const fetchAll = async () => {
-    setLoading(true);
-    try {
-      const [resB, resS, resSv, resC] = await Promise.all([
-        api.get<Booking[]>("/bookings"),
-        api.get<StaffMember[]>("/staff"),
-        api.get<Service[]>("/services"),
-        api.get<Customer[]>("/customers"),
-      ]);
-      setBookings(resB.data);
-      setStaffList(resS.data);
-      setServicesList(resSv.data);
-      setCustomers(resC.data);
-    } finally {
-      setLoading(false);
-    }
-  };
+  // ── Form ─────────────────────────────────────────────────────────
 
   const openAdd = () => {
     setEditingId(null);
     setError(null);
-    setForm({ customerId: 0, staffId: 0, serviceId: 0, bookingDate: "", startTime: "09:00", notes: "" });
+    setForm(EMPTY_FORM);
     setModalOpen(true);
   };
 
@@ -117,7 +78,7 @@ export default function Bookings() {
       staffId:     b.staffId,
       serviceId:   b.serviceId,
       bookingDate: b.bookingDate.substring(0, 10),
-      startTime:   b.startTime.substring(0, 5),
+      startTime:   formatTime(b.startTime),
       notes:       b.notes ?? "",
     });
     setModalOpen(true);
@@ -132,36 +93,31 @@ export default function Bookings() {
       return;
     }
 
-    const payload = {
-      customerId:  form.customerId,
-      staffId:     form.staffId,
-      serviceId:   form.serviceId,
-      bookingDate: form.bookingDate,
-      startTime:   `${form.startTime}:00`,
-      notes:       form.notes || undefined,
-    };
-
     try {
-      if (editingId) {
-        await api.put(`/bookings/${editingId}`, payload);
-      } else {
-        await api.post("/bookings", payload);
-      }
+      await saveBooking(editingId, {
+        customerId:  form.customerId,
+        staffId:     form.staffId,
+        serviceId:   form.serviceId,
+        bookingDate: form.bookingDate,
+        startTime:   `${form.startTime}:00`,
+        notes:       form.notes || undefined,
+      });
       setModalOpen(false);
       toast.success(editingId ? "Booking updated" : "Booking created");
-      fetchAll();
-    } catch (err: unknown) {
+    } catch (err) {
       setError(apiError(err, "Operation failed"));
     }
   };
 
-  const handleConfirm = async (id: number) => {
+  // ── Row actions ──────────────────────────────────────────────────
+
+  // Runs an action and reports the result with a toast.
+  const run = async (action: () => Promise<void>, success: string, failure: string) => {
     try {
-      await api.post(`/bookings/${id}/confirm`);
-      toast.success("Booking confirmed");
-      fetchAll();
-    } catch (err: unknown) {
-      toast.error(apiError(err, "Could not confirm booking"));
+      await action();
+      toast.success(success);
+    } catch (err) {
+      toast.error(apiError(err, failure));
     }
   };
 
@@ -172,14 +128,7 @@ export default function Bookings() {
       confirmLabel: "Mark completed",
       danger: false,
     });
-    if (!ok) return;
-    try {
-      await api.post(`/bookings/${id}/complete`);
-      toast.success("Booking completed");
-      fetchAll();
-    } catch (err: unknown) {
-      toast.error(apiError(err, "Could not complete booking"));
-    }
+    if (ok) run(() => completeBooking(id), "Booking completed", "Could not complete booking");
   };
 
   const handleCancel = async (id: number) => {
@@ -189,14 +138,7 @@ export default function Bookings() {
       confirmLabel: "Cancel booking",
       danger: true,
     });
-    if (!ok) return;
-    try {
-      await api.post(`/bookings/${id}/cancel`);
-      toast.success("Booking cancelled");
-      fetchAll();
-    } catch (err: unknown) {
-      toast.error(apiError(err, "Could not cancel booking"));
-    }
+    if (ok) run(() => cancelBooking(id), "Booking cancelled", "Could not cancel booking");
   };
 
   const handleDelete = async (id: number) => {
@@ -206,34 +148,22 @@ export default function Bookings() {
       confirmLabel: "Delete",
       danger: true,
     });
-    if (!ok) return;
-    try {
-      await api.delete(`/bookings/${id}`);
-      toast.success("Booking deleted");
-      fetchAll();
-    } catch (err: unknown) {
-      toast.error(apiError(err, "Delete failed"));
-    }
+    if (ok) run(() => deleteBooking(id), "Booking deleted", "Delete failed");
   };
 
-  const customerName = (id: number) =>
-    customers.find(c => c.id === id)?.fullName ?? `Customer #${id}`;
-
-  const staffName = (id: number) =>
-    staffList.find(s => s.id === id)?.fullName ?? `Staff #${id}`;
-
-  const serviceName = (id: number) =>
-    servicesList.find(s => s.id === id)?.name ?? `Service #${id}`;
-
-  const canAct = role === "Owner" || role === "Reception";
-
-  // One primary button + a "more" menu. Shared by phone cards and desktop table.
+  // One primary button + a "more" menu. Shared by phone cards and the desktop table.
   const rowActions = (b: Booking) => {
     const open = b.status === "Pending" || b.status === "Confirmed";
     return (
       <div className="flex items-center justify-end gap-2">
         {b.status === "Pending" && (
-          <Button size="sm" className="min-w-[88px]" onClick={() => handleConfirm(b.id)}>Confirm</Button>
+          <Button
+            size="sm"
+            className="min-w-[88px]"
+            onClick={() => run(() => confirmBooking(b.id), "Booking confirmed", "Could not confirm booking")}
+          >
+            Confirm
+          </Button>
         )}
         {b.status === "Confirmed" && (
           <Button size="sm" className="min-w-[88px]" onClick={() => handleComplete(b.id)}>Complete</Button>
@@ -249,14 +179,24 @@ export default function Bookings() {
     );
   };
 
+  // ── Render ───────────────────────────────────────────────────────
+
   if (loading) return <div className="p-4 md:p-6 text-gray-500">Loading bookings…</div>;
+
+  if (loadError) {
+    return (
+      <div className="p-4 md:p-6">
+        <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">
+          {loadError}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 md:p-6">
       <div className="flex justify-between items-center mb-6">
-        <h1 className="text-2xl font-bold">
-          {role === "Staff" ? "My Bookings" : "Bookings"}
-        </h1>
+        <h1 className="text-2xl font-bold">{role === "Staff" ? "My Bookings" : "Bookings"}</h1>
         {canAct && <Button onClick={openAdd}>New Booking</Button>}
       </div>
 
@@ -293,17 +233,15 @@ export default function Bookings() {
             </div>
             <div className="flex justify-between mt-3 text-gray-700">
               <span>
-                {formatDate(b.bookingDate)} · {b.startTime.substring(0, 5)}–{b.endTime.substring(0, 5)}
+                {formatDate(b.bookingDate)} · {formatTime(b.startTime)}–{formatTime(b.endTime)}
               </span>
-              <span className="font-semibold">R {b.totalPrice.toFixed(2)}</span>
+              <span className="font-semibold">{formatCurrency(b.totalPrice)}</span>
             </div>
             {canAct && <div className="mt-3 border-t border-gray-100 pt-3">{rowActions(b)}</div>}
           </div>
         ))}
         {filtered.length === 0 && (
-          <p className="py-8 text-center text-gray-400 text-sm">
-            No bookings match your search.
-          </p>
+          <p className="py-8 text-center text-gray-400 text-sm">No bookings match your search.</p>
         )}
       </div>
 
@@ -330,9 +268,9 @@ export default function Bookings() {
                 <td className="py-3 px-4 text-gray-600">{serviceName(b.serviceId)}</td>
                 <td className="py-3 px-4 text-gray-600 whitespace-nowrap">{formatDate(b.bookingDate)}</td>
                 <td className="py-3 px-4 text-gray-600 whitespace-nowrap">
-                  {b.startTime.substring(0, 5)} – {b.endTime.substring(0, 5)}
+                  {formatTime(b.startTime)} – {formatTime(b.endTime)}
                 </td>
-                <td className="py-3 px-4 text-gray-900 whitespace-nowrap">R {b.totalPrice.toFixed(2)}</td>
+                <td className="py-3 px-4 text-gray-900 whitespace-nowrap">{formatCurrency(b.totalPrice)}</td>
                 <td className="py-3 px-4"><Badge tone={STATUS_TONE[b.status] ?? "gray"}>{b.status}</Badge></td>
                 {canAct && <td className="py-3 px-4">{rowActions(b)}</td>}
               </tr>
@@ -348,7 +286,6 @@ export default function Bookings() {
         </table>
       </div>
 
-      {/* Pagination: works on the filtered list */}
       <Pagination pager={pager} />
 
       {/* Add / edit modal */}
@@ -383,9 +320,7 @@ export default function Bookings() {
               required
             >
               <option value="">Select staff member…</option>
-              {staffList.map(s => (
-                <option key={s.id} value={s.id}>{s.fullName}</option>
-              ))}
+              {staff.map(s => <option key={s.id} value={s.id}>{s.fullName}</option>)}
             </select>
           </div>
 
@@ -398,7 +333,7 @@ export default function Bookings() {
               required
             >
               <option value="">Select service…</option>
-              {servicesList.map(s => (
+              {services.map(s => (
                 <option key={s.id} value={s.id}>{s.name} ({s.durationMinutes} min)</option>
               ))}
             </select>
