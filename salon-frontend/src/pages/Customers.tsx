@@ -1,12 +1,11 @@
 // Customers: search + pagination + profile panel
-// - Search by name or phone (server search, debounced)
-// - Add / Edit / Delete (soft delete) via the ⋯ menu
-// - Click a row → profile panel (side panel on desktop, full screen on phones)
-import { useEffect, useState, useCallback } from "react";
+import { useState } from "react";
 import toast from "react-hot-toast";
-import api from "../api/axios";
 import { getUserRole } from "../auth/authUtils";
+import { useCustomers, useCustomerProfile } from "../hooks/useCustomers";
 import { usePagination } from "../hooks/usePagination";
+import { apiError, formatCurrency, formatDate, formatTime } from "../utils/format";
+import type { Customer } from "../types";
 import Pagination from "../components/Pagination";
 import Button from "../components/Button";
 import Badge from "../components/Badge";
@@ -15,53 +14,6 @@ import Modal from "../components/Modal";
 import ActionMenu from "../components/ActionMenu";
 import { useConfirm } from "../components/useConfirm";
 
-// ── Types ──────────────────────────────────────────────────────────
-
-interface Customer {
-  id: number;
-  firstName: string;
-  lastName: string;
-  fullName: string;
-  phone: string;
-  email: string | null;
-  dateOfBirth: string | null;
-  notes: string | null;
-  lastVisitAt: string | null;
-  isDeleted: boolean;
-}
-
-interface BookingHistory {
-  bookingId: number;
-  bookingDate: string;
-  startTime: string;
-  serviceId: number;
-  staffId: number;
-  totalPrice: number;
-  status: string;
-}
-
-interface CustomerProfile {
-  customer: Customer;
-  totalVisits: number;
-  totalSpent: number;
-  lastVisitAt: string | null;
-  daysSinceLastVisit: number | null;
-  recentBookings: BookingHistory[];
-}
-
-// ── Helpers ────────────────────────────────────────────────────────
-
-function formatDate(iso: string | null): string {
-  if (!iso) return "—";
-  return new Date(iso).toLocaleDateString("en-ZA", {
-    day: "numeric", month: "short", year: "numeric",
-  });
-}
-
-function formatCurrency(amount: number): string {
-  return `R ${amount.toFixed(2)}`;
-}
-
 const STATUS_TONE: Record<string, BadgeTone> = {
   Pending:   "yellow",
   Confirmed: "blue",
@@ -69,105 +21,47 @@ const STATUS_TONE: Record<string, BadgeTone> = {
   Cancelled: "red",
 };
 
-const apiError = (err: unknown, fallback: string) =>
-  (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? fallback;
-
-// ── Main component ─────────────────────────────────────────────────
+const EMPTY_FORM = {
+  firstName:   "",
+  lastName:    "",
+  phone:       "",
+  email:       "",
+  dateOfBirth: "",
+  notes:       "",
+};
 
 export default function Customers() {
-  const role = getUserRole();
+  const role    = getUserRole();
   const confirm = useConfirm();
-  const canAct = role === "Owner" || role === "Reception";
+  const canAct  = role === "Owner" || role === "Reception";
 
-  // List state
-  const [customers,       setCustomers]       = useState<Customer[]>([]);
-  const [loading,         setLoading]         = useState(true);
-  const [searchQuery,     setSearchQuery]     = useState("");
-  const [searchResults,   setSearchResults]   = useState<Customer[] | null>(null);
-  const [searching,       setSearching]       = useState(false);
+  const {
+    displayList, searchActive, loading, loadError,
+    query, setQuery, searching, clearSearch,
+    saveCustomer, deleteCustomer,
+  } = useCustomers();
 
-  // Profile panel
-  const [selectedId,      setSelectedId]      = useState<number | null>(null);
-  const [profile,         setProfile]         = useState<CustomerProfile | null>(null);
-  const [profileLoading,  setProfileLoading]  = useState(false);
+  // UI state only
+  const [selectedId,   setSelectedId]   = useState<number | null>(null);
+  const [modalOpen,    setModalOpen]    = useState(false);
+  const [editingId,    setEditingId]    = useState<number | null>(null);
+  const [modalError,   setModalError]   = useState<string | null>(null);
+  const [form,         setForm]         = useState(EMPTY_FORM);
+  const [editingNotes, setEditingNotes] = useState(false);
+  const [notesValue,   setNotesValue]   = useState("");
+  const [notesSaving,  setNotesSaving]  = useState(false);
 
-  // Add/Edit modal
-  const [modalOpen,       setModalOpen]       = useState(false);
-  const [editingId,       setEditingId]       = useState<number | null>(null);
-  const [modalError,      setModalError]      = useState<string | null>(null);
+  const { profile, loading: profileLoading, refresh, saveNotes } = useCustomerProfile(selectedId);
 
-  // Notes editing (inside profile panel)
-  const [editingNotes,    setEditingNotes]    = useState(false);
-  const [notesValue,      setNotesValue]      = useState("");
-  const [notesSaving,     setNotesSaving]     = useState(false);
-
-  const [form, setForm] = useState({
-    firstName:   "",
-    lastName:    "",
-    phone:       "",
-    email:       "",
-    dateOfBirth: "",
-    notes:       "",
-  });
-
-  // Display list (search results or full list) + pagination
-  // Must stay above "if (loading) return"
-  const displayList = searchResults ?? customers;
+  // Must stay above the early returns
   const pager = usePagination(displayList, 10);
 
-  // ── Data fetching ────────────────────────────────────────────────
-
-  const fetchCustomers = useCallback(async () => {
-    setLoading(true);
-    try {
-      const res = await api.get<Customer[]>("/customers");
-      setCustomers(res.data);
-    } finally {
-      setLoading(false);
-    }
-  }, []);
-
-  useEffect(() => { fetchCustomers(); }, [fetchCustomers]);
-
-  // Search: fires when query >= 2 chars, clears when empty
-  useEffect(() => {
-    if (searchQuery.length === 0) {
-      setSearchResults(null);
-      return;
-    }
-    if (searchQuery.length < 2) return;
-
-    const timer = setTimeout(async () => {
-      setSearching(true);
-      try {
-        const res = await api.get<Customer[]>("/customers/search", {
-          params: { q: searchQuery },
-        });
-        setSearchResults(res.data);
-      } finally {
-        setSearching(false);
-      }
-    }, 300); // debounce 300ms
-
-    return () => clearTimeout(timer);
-  }, [searchQuery]);
-
-  // Load profile when a customer row is clicked
-  useEffect(() => {
-    if (!selectedId) { setProfile(null); return; }
-
-    setProfileLoading(true);
-    api.get<CustomerProfile>(`/customers/${selectedId}/profile`)
-      .then(res => setProfile(res.data))
-      .finally(() => setProfileLoading(false));
-  }, [selectedId]);
-
-  // ── CRUD handlers ────────────────────────────────────────────────
+  // ── Form ─────────────────────────────────────────────────────────
 
   const openAdd = () => {
     setEditingId(null);
     setModalError(null);
-    setForm({ firstName: "", lastName: "", phone: "", email: "", dateOfBirth: "", notes: "" });
+    setForm(EMPTY_FORM);
     setModalOpen(true);
   };
 
@@ -185,6 +79,28 @@ export default function Customers() {
     setModalOpen(true);
   };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setModalError(null);
+
+    try {
+      await saveCustomer(editingId, {
+        firstName:   form.firstName,
+        lastName:    form.lastName,
+        phone:       form.phone,
+        email:       form.email || undefined,
+        dateOfBirth: form.dateOfBirth || undefined,
+        notes:       form.notes || undefined,
+      });
+      if (editingId && selectedId === editingId) refresh();
+      setModalOpen(false);
+      pager.setPage(1);
+      toast.success(editingId ? "Customer updated" : "Customer added");
+    } catch (err) {
+      setModalError(apiError(err, "Operation failed"));
+    }
+  };
+
   const handleDelete = async (c: Customer) => {
     const ok = await confirm({
       title: "Delete customer",
@@ -194,57 +110,21 @@ export default function Customers() {
     });
     if (!ok) return;
     try {
-      await api.delete(`/customers/${c.id}`);
+      await deleteCustomer(c.id);
       if (selectedId === c.id) setSelectedId(null);
       toast.success("Customer deleted");
-      fetchCustomers();
-    } catch (err: unknown) {
+    } catch (err) {
       toast.error(apiError(err, "Delete failed"));
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setModalError(null);
-
-    const payload = {
-      firstName:   form.firstName,
-      lastName:    form.lastName,
-      phone:       form.phone,
-      email:       form.email || undefined,
-      dateOfBirth: form.dateOfBirth || undefined,
-      notes:       form.notes || undefined,
-    };
-
-    try {
-      if (editingId) {
-        await api.put(`/customers/${editingId}`, payload);
-        // Refresh profile if this customer is open
-        if (selectedId === editingId) setSelectedId(editingId);
-      } else {
-        await api.post("/customers", payload);
-      }
-      setModalOpen(false);
-      toast.success(editingId ? "Customer updated" : "Customer added");
-      fetchCustomers();
-      setSearchQuery("");
-      setSearchResults(null);
-      pager.setPage(1);
-    } catch (err: unknown) {
-      setModalError(apiError(err, "Operation failed"));
-    }
-  };
-
   const handleSaveNotes = async () => {
-    if (!selectedId) return;
     setNotesSaving(true);
     try {
-      await api.patch(`/customers/${selectedId}/notes`, { notes: notesValue || null });
-      const res = await api.get<CustomerProfile>(`/customers/${selectedId}/profile`);
-      setProfile(res.data);
+      await saveNotes(notesValue || null);
       setEditingNotes(false);
       toast.success("Notes saved");
-    } catch (err: unknown) {
+    } catch (err) {
       toast.error(apiError(err, "Could not save notes"));
     } finally {
       setNotesSaving(false);
@@ -255,13 +135,20 @@ export default function Customers() {
 
   if (loading) return <div className="p-4 md:p-6 text-gray-500">Loading customers…</div>;
 
+  if (loadError) {
+    return (
+      <div className="p-4 md:p-6">
+        <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">{loadError}</div>
+      </div>
+    );
+  }
+
   return (
     <div className="flex md:h-[calc(100vh-60px)] md:overflow-hidden">
 
-      {/* ── Left panel: list ───────────────────────────────────── */}
+      {/* Left panel: list */}
       <div className={`flex flex-col min-w-0 ${selectedId ? "w-full md:w-1/2" : "w-full"} transition-all duration-200`}>
 
-        {/* Header */}
         <div className="flex items-center justify-between p-4 md:p-6 pb-4">
           <h1 className="text-2xl font-bold">Customers</h1>
           {canAct && <Button onClick={openAdd}>Add Customer</Button>}
@@ -274,20 +161,20 @@ export default function Customers() {
               type="search"
               className="w-full border border-gray-300 p-2 pl-9 rounded text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
               placeholder="Search by name or phone number…"
-              value={searchQuery}
-              onChange={e => { setSearchQuery(e.target.value); pager.setPage(1); }}
+              value={query}
+              onChange={e => { setQuery(e.target.value); pager.setPage(1); }}
             />
             <span className="absolute left-3 top-2.5 text-gray-400 text-sm">🔍</span>
             {searching && (
               <span className="absolute right-3 top-2.5 text-gray-400 text-xs">Searching…</span>
             )}
           </div>
-          {searchResults !== null && (
+          {searchActive && (
             <p className="text-xs text-gray-500 mt-1">
-              {searchResults.length} result{searchResults.length !== 1 ? "s" : ""} for "{searchQuery}"
+              {displayList.length} result{displayList.length !== 1 ? "s" : ""} for "{query}"
               <button
                 className="ml-2 text-brand-700 hover:underline"
-                onClick={() => { setSearchQuery(""); setSearchResults(null); pager.setPage(1); }}
+                onClick={() => { clearSearch(); pager.setPage(1); }}
               >
                 Clear
               </button>
@@ -327,7 +214,7 @@ export default function Customers() {
                           <ActionMenu
                             items={[
                               { label: "Edit customer", onClick: () => openEdit(c) },
-                              { label: "Delete",        onClick: () => handleDelete(c), hidden: role !== "Owner", danger: true },
+                              { label: "Delete", onClick: () => handleDelete(c), hidden: role !== "Owner", danger: true },
                             ]}
                           />
                         </div>
@@ -338,8 +225,8 @@ export default function Customers() {
                 {displayList.length === 0 && (
                   <tr>
                     <td colSpan={5} className="py-8 text-center text-gray-400">
-                      {searchResults !== null
-                        ? `No customers found matching "${searchQuery}"`
+                      {searchActive
+                        ? `No customers found matching "${query}"`
                         : 'No customers yet. Click "Add Customer" to get started.'}
                     </td>
                   </tr>
@@ -352,14 +239,14 @@ export default function Customers() {
         </div>
       </div>
 
-      {/* ── Right panel: profile (full screen on phones) ───────── */}
+      {/* Right panel: profile (full screen on phones) */}
       {selectedId && (
         <div className="fixed inset-0 z-40 md:static md:z-auto w-full md:w-1/2 border-l bg-white overflow-y-auto flex flex-col">
 
           <div className="flex items-center justify-between px-4 md:px-6 py-4 border-b">
             <h2 className="text-lg font-bold">Customer Profile</h2>
             <button
-              onClick={() => setSelectedId(null)}
+              onClick={() => { setSelectedId(null); setEditingNotes(false); }}
               aria-label="Close profile"
               className="text-gray-400 hover:text-gray-600 text-xl leading-none px-2"
             >
@@ -372,7 +259,6 @@ export default function Customers() {
           ) : profile ? (
             <div className="p-4 md:p-6 space-y-6">
 
-              {/* Personal details */}
               <div>
                 <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
                   Personal Details
@@ -385,7 +271,6 @@ export default function Customers() {
                 </div>
               </div>
 
-              {/* Stats */}
               <div>
                 <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
                   Visit Summary
@@ -406,7 +291,6 @@ export default function Customers() {
                 )}
               </div>
 
-              {/* Notes */}
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider">
@@ -414,10 +298,7 @@ export default function Customers() {
                   </h3>
                   {!editingNotes && canAct && (
                     <button
-                      onClick={() => {
-                        setNotesValue(profile.customer.notes ?? "");
-                        setEditingNotes(true);
-                      }}
+                      onClick={() => { setNotesValue(profile.customer.notes ?? ""); setEditingNotes(true); }}
                       className="text-xs text-brand-700 hover:underline"
                     >
                       Edit
@@ -454,7 +335,6 @@ export default function Customers() {
                 )}
               </div>
 
-              {/* Recent bookings */}
               <div>
                 <h3 className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-3">
                   Recent Bookings
@@ -470,7 +350,7 @@ export default function Customers() {
                       >
                         <div>
                           <span className="font-medium">{formatDate(b.bookingDate)}</span>
-                          <span className="text-gray-400 ml-2 text-xs">{b.startTime.substring(0, 5)}</span>
+                          <span className="text-gray-400 ml-2 text-xs">{formatTime(b.startTime)}</span>
                         </div>
                         <div className="flex items-center gap-3">
                           <span className="text-gray-600">{formatCurrency(b.totalPrice)}</span>
@@ -487,7 +367,7 @@ export default function Customers() {
         </div>
       )}
 
-      {/* ── Add / Edit modal ───────────────────────────────────── */}
+      {/* Add / edit modal */}
       <Modal
         open={modalOpen}
         onClose={() => setModalOpen(false)}
@@ -581,7 +461,7 @@ export default function Customers() {
   );
 }
 
-// ── Small reusable components ──────────────────────────────────────
+// ── Small presentational components ────────────────────────────────
 
 function Row({ label, value }: { label: string; value: string }) {
   return (
@@ -592,9 +472,7 @@ function Row({ label, value }: { label: string; value: string }) {
   );
 }
 
-function StatBox({
-  label, value, warn = false,
-}: {
+function StatBox({ label, value, warn = false }: {
   label: string;
   value: string | number;
   warn?: boolean;

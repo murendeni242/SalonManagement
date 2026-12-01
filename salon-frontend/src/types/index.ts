@@ -1,3 +1,4 @@
+// ── Bookings ──────────────────────────────────────────────────────
 export interface Booking {
   id: number;
   customerId: number;
@@ -20,6 +21,7 @@ export interface BookingPayload {
   notes?: string;
 }
 
+// ── Customers ─────────────────────────────────────────────────────
 export interface Customer {
   id: number;
   firstName: string;
@@ -33,6 +35,37 @@ export interface Customer {
   isDeleted: boolean;
 }
 
+export interface CustomerPayload {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email?: string;
+  dateOfBirth?: string;
+  notes?: string;
+}
+
+export interface BookingHistory {
+  bookingId: number;
+  bookingDate: string;
+  startTime: string;
+  serviceId: number;
+  staffId: number;
+  totalPrice: number;
+  status: string;
+}
+
+export interface CustomerProfile {
+  customer: Customer;
+  totalVisits: number;
+  totalSpent: number;
+  lastVisitAt: string | null;
+  daysSinceLastVisit: number | null;
+  recentBookings: BookingHistory[];
+}
+
+// ── Staff ─────────────────────────────────────────────────────────
+export type SalonRole = "Stylist" | "Colourist" | "Therapist" | "Manager" | "Receptionist";
+
 export interface StaffMember {
   id: number;
   firstName: string;
@@ -44,6 +77,38 @@ export interface StaffMember {
   status: string;
 }
 
+export interface StaffPayload {
+  firstName: string;
+  lastName: string;
+  phone: string;
+  email?: string;
+  role: SalonRole;
+  status: string;
+  specialisations: number[];
+}
+
+export interface WorkingHoursRow {
+  id: number;
+  staffId: number;
+  dayOfWeek: number;
+  dayName: string;
+  startTime: string;
+  endTime: string;
+}
+
+export interface WeeklyWorkingHours {
+  staffId: number;
+  staffName: string;
+  workingDays: WorkingHoursRow[];
+}
+
+export interface WorkingDayPayload {
+  dayOfWeek: number;
+  startTime: string;   // "09:00:00"
+  endTime: string;
+}
+
+// ── Services ──────────────────────────────────────────────────────
 export interface Service {
   id: number;
   name: string;
@@ -51,4 +116,12 @@ export interface Service {
   durationMinutes: number;
   basePrice: number;
   status: string;        // Active | Inactive
+}
+
+export interface ServicePayload {
+  name: string;
+  description: string;
+  durationMinutes: number;
+  basePrice: number;
+  status?: string;       // only sent when editing
 }

@@ -1,8 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import toast from "react-hot-toast";
-import api from "../api/axios";
 import { getUserRole } from "../auth/authUtils";
+import { useServices } from "../hooks/useServices";
 import { usePagination } from "../hooks/usePagination";
+import { apiError, formatCurrency } from "../utils/format";
+import type { Service } from "../types";
 import Pagination from "../components/Pagination";
 import Button from "../components/Button";
 import Badge from "../components/Badge";
@@ -10,40 +12,29 @@ import Modal from "../components/Modal";
 import ActionMenu from "../components/ActionMenu";
 import { useConfirm } from "../components/useConfirm";
 
-interface Service {
-  id: number;
-  name: string;
-  description: string;
-  durationMinutes: number;
-  basePrice: number;
-  status: string;   // Active | Inactive
-}
-
-const apiError = (err: unknown, fallback: string) =>
-  (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? fallback;
+const EMPTY_FORM = {
+  name:            "",
+  description:     "",
+  durationMinutes: 30,
+  basePrice:       0,
+  status:          "Active",
+};
 
 export default function Services() {
-  const role = getUserRole();
+  const role    = getUserRole();
   const confirm = useConfirm();
 
-  const [services,  setServices]  = useState<Service[]>([]);
-  const [loading,   setLoading]   = useState(true);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [editingId, setEditingId] = useState<number | null>(null);
-  const [error,     setError]     = useState<string | null>(null);
+  const { services, loading, loadError, saveService, deleteService } = useServices();
 
+  // UI state only
+  const [modalOpen,    setModalOpen]    = useState(false);
+  const [editingId,    setEditingId]    = useState<number | null>(null);
+  const [error,        setError]        = useState<string | null>(null);
   const [search,       setSearch]       = useState("");
   const [statusFilter, setStatusFilter] = useState("All");
+  const [form,         setForm]         = useState(EMPTY_FORM);
 
-  const [form, setForm] = useState({
-    name:            "",
-    description:     "",
-    durationMinutes: 30,
-    basePrice:       0,
-    status:          "Active",
-  });
-
-  // Search + filter first, then pagination (must stay above "if (loading) return")
+  // Search + filter first, then pagination (must stay above the early returns)
   const filtered = services.filter(s => {
     if (statusFilter !== "All" && s.status !== statusFilter) return false;
     const q = search.trim().toLowerCase();
@@ -52,53 +43,24 @@ export default function Services() {
   });
   const pager = usePagination(filtered, 10);
 
-  useEffect(() => { fetchServices(); }, []);
-
-  const fetchServices = async () => {
-    setLoading(true);
-    try {
-      const res = await api.get<Service[]>("/services");
-      setServices(res.data);
-    } finally {
-      setLoading(false);
-    }
-  };
-
   const openAdd = () => {
     setEditingId(null);
     setError(null);
-    setForm({ name: "", description: "", durationMinutes: 30, basePrice: 0, status: "Active" });
+    setForm(EMPTY_FORM);
     setModalOpen(true);
   };
 
-  const openEdit = (service: Service) => {
-    setEditingId(service.id);
+  const openEdit = (s: Service) => {
+    setEditingId(s.id);
     setError(null);
     setForm({
-      name:            service.name,
-      description:     service.description,
-      durationMinutes: service.durationMinutes,
-      basePrice:       service.basePrice,
-      status:          service.status,
+      name:            s.name,
+      description:     s.description,
+      durationMinutes: s.durationMinutes,
+      basePrice:       s.basePrice,
+      status:          s.status,
     });
     setModalOpen(true);
-  };
-
-  const handleDelete = async (service: Service) => {
-    const ok = await confirm({
-      title: "Delete service",
-      message: `Delete "${service.name}"? It will be hidden, but historical bookings are kept.`,
-      confirmLabel: "Delete",
-      danger: true,
-    });
-    if (!ok) return;
-    try {
-      await api.delete(`/services/${service.id}`);
-      toast.success("Service deleted");
-      fetchServices();
-    } catch (err: unknown) {
-      toast.error(apiError(err, "Delete failed"));
-    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -106,25 +68,45 @@ export default function Services() {
     setError(null);
 
     try {
-      if (editingId) {
-        await api.put(`/services/${editingId}`, form);
-      } else {
-        await api.post("/services", {
-          name:            form.name,
-          description:     form.description,
-          durationMinutes: form.durationMinutes,
-          basePrice:       form.basePrice,
-        });
-      }
+      await saveService(editingId, {
+        name:            form.name,
+        description:     form.description,
+        durationMinutes: form.durationMinutes,
+        basePrice:       form.basePrice,
+        ...(editingId ? { status: form.status } : {}),
+      });
       setModalOpen(false);
       toast.success(editingId ? "Service updated" : "Service added");
-      fetchServices();
-    } catch (err: unknown) {
+    } catch (err) {
       setError(apiError(err, "Operation failed"));
     }
   };
 
+  const handleDelete = async (s: Service) => {
+    const ok = await confirm({
+      title: "Delete service",
+      message: `Delete "${s.name}"? It will be hidden, but historical bookings are kept.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await deleteService(s.id);
+      toast.success("Service deleted");
+    } catch (err) {
+      toast.error(apiError(err, "Delete failed"));
+    }
+  };
+
   if (loading) return <div className="p-4 md:p-6 text-gray-500">Loading services…</div>;
+
+  if (loadError) {
+    return (
+      <div className="p-4 md:p-6">
+        <div className="bg-red-50 border border-red-200 text-red-700 rounded-lg px-4 py-3 text-sm">{loadError}</div>
+      </div>
+    );
+  }
 
   return (
     <div className="p-4 md:p-6">
@@ -174,7 +156,7 @@ export default function Services() {
                   )}
                 </td>
                 <td className="py-3 px-4 text-gray-600 whitespace-nowrap">{s.durationMinutes} min</td>
-                <td className="py-3 px-4 text-gray-900 whitespace-nowrap">R {s.basePrice.toFixed(2)}</td>
+                <td className="py-3 px-4 text-gray-900 whitespace-nowrap">{formatCurrency(s.basePrice)}</td>
                 <td className="py-3 px-4">
                   <Badge tone={s.status === "Active" ? "green" : "gray"}>{s.status}</Badge>
                 </td>
