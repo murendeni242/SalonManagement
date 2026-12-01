@@ -1,16 +1,18 @@
-// Features:
-// - Revenue summary cards (total, refunded, net, by payment method)
-// - Sales table with date filter (from/to) and pagination
-// - Record payment modal — links to a confirmed booking
-// - Refund modal — partial or full refund
-// - Void sale (Owner only)
-// - Status badges: Paid | Refunded | Voided
-
-import toast from "react-hot-toast";
+// Sales & revenue
+// - Summary cards, revenue by payment method
+// - Sales table: date filter + search + status/method filters + pagination
+// - Record payment, refund and void (via the ⋯ menu)
 import { useEffect, useState, useCallback } from "react";
+import toast from "react-hot-toast";
 import api from "../api/axios";
 import { usePagination } from "../hooks/usePagination";
 import Pagination from "../components/Pagination";
+import Button from "../components/Button";
+import Badge from "../components/Badge";
+import type { BadgeTone } from "../components/Badge";
+import Modal from "../components/Modal";
+import ActionMenu from "../components/ActionMenu";
+import SearchSelect from "../components/SearchSelect";
 import { usePrompt } from "../components/useConfirm";
 
 // ── Types ──────────────────────────────────────────────────────────
@@ -74,33 +76,37 @@ function formatDate(iso: string): string {
   });
 }
 
-const STATUS_CLASS: Record<string, string> = {
-  Paid:     "bg-green-100 text-green-800",
-  Refunded: "bg-orange-100 text-orange-800",
-  Voided:   "bg-gray-100 text-gray-500",
+const STATUS_TONE: Record<string, BadgeTone> = {
+  Paid:     "green",
+  Refunded: "orange",
+  Voided:   "gray",
 };
 
-const METHOD_COLORS: Record<string, string> = {
+const METHOD_DOT: Record<string, string> = {
   Cash:    "bg-emerald-500",
-  Card:    "bg-brand-600",
+  Card:    "bg-blue-500",
   EFT:     "bg-purple-500",
   Voucher: "bg-amber-500",
 };
 
 const PAYMENT_METHODS = ["Cash", "Card", "EFT", "Voucher"];
 
+const apiError = (err: unknown, fallback: string) =>
+  (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? fallback;
+
 // ── Main component ─────────────────────────────────────────────────
 
 export default function Sales() {
+  const askReason = usePrompt();
+
   // Data
-    const askReason = usePrompt();
   const [sales,     setSales]     = useState<Sale[]>([]);
   const [summary,   setSummary]   = useState<SaleSummary | null>(null);
   const [bookings,  setBookings]  = useState<Booking[]>([]);
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading,   setLoading]   = useState(true);
 
-  // Date filter — default to current month
+  // Date filter: default to current month
   const now      = new Date();
   const firstDay = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-01`;
   const today    = now.toISOString().split("T")[0];
@@ -108,9 +114,14 @@ export default function Sales() {
   const [fromDate, setFromDate] = useState(firstDay);
   const [toDate,   setToDate]   = useState(today);
 
+  // Search + filters
+  const [search,       setSearch]       = useState("");
+  const [statusFilter, setStatusFilter] = useState("All");
+  const [methodFilter, setMethodFilter] = useState("All");
+
   // Record payment modal
-  const [payModalOpen,  setPayModalOpen]  = useState(false);
-  const [payError,      setPayError]      = useState<string | null>(null);
+  const [payModalOpen, setPayModalOpen] = useState(false);
+  const [payError,     setPayError]     = useState<string | null>(null);
   const [payForm, setPayForm] = useState({
     bookingId:     0,
     amountPaid:    0,
@@ -127,8 +138,26 @@ export default function Sales() {
     notes:        "",
   });
 
-  // Pagination (must stay above the early "if (loading) return")
-  const pager = usePagination(sales, 10);
+  // ── Lookup helpers ───────────────────────────────────────────────
+
+  const bookingLabel = (id: number) => {
+    const b = bookings.find(b => b.id === id);
+    if (!b) return `Booking #${id}`;
+    const c = customers.find(c => c.id === b.customerId);
+    const name = c?.fullName ?? `Customer #${b.customerId}`;
+    return `${name} — ${formatDate(b.bookingDate)} ${b.startTime.substring(0, 5)}`;
+  };
+
+  // Search + filters first, then pagination (must stay above "if (loading) return")
+  const filtered = sales.filter(s => {
+    if (statusFilter !== "All" && s.status !== statusFilter) return false;
+    if (methodFilter !== "All" && s.paymentMethod !== methodFilter) return false;
+    const q = search.trim().toLowerCase();
+    if (!q) return true;
+    const text = `${bookingLabel(s.bookingId)} ${s.notes ?? ""} ${s.paymentMethod} ${s.id} ${s.originalSaleId ? "refund" : ""}`;
+    return text.toLowerCase().includes(q);
+  });
+  const pager = usePagination(filtered, 10);
 
   // ── Data fetching ────────────────────────────────────────────────
 
@@ -136,9 +165,7 @@ export default function Sales() {
     setLoading(true);
     try {
       const [resSales, resBookings, resCustomers] = await Promise.all([
-        api.get<SalesPage>("/sales", {
-          params: { from: fromDate, to: toDate },
-        }),
+        api.get<SalesPage>("/sales", { params: { from: fromDate, to: toDate } }),
         api.get<Booking[]>("/bookings"),
         api.get<Customer[]>("/customers"),
       ]);
@@ -152,16 +179,6 @@ export default function Sales() {
   }, [fromDate, toDate]);
 
   useEffect(() => { fetchSales(); }, [fetchSales]);
-
-  // ── Lookup helpers ───────────────────────────────────────────────
-
-  const bookingLabel = (id: number) => {
-    const b = bookings.find(b => b.id === id);
-    if (!b) return `Booking #${id}`;
-    const c = customers.find(c => c.id === b.customerId);
-    const name = c?.fullName ?? `Customer #${b.customerId}`;
-    return `${name} — ${formatDate(b.bookingDate)} ${b.startTime.substring(0, 5)}`;
-  };
 
   // Confirmed bookings that don't already have a Paid sale
   const paidBookingIds = new Set(
@@ -179,14 +196,10 @@ export default function Sales() {
     setPayModalOpen(true);
   };
 
-  // Auto-fill amount when booking is selected
+  // Auto-fill amount when a booking is selected
   const handleBookingSelect = (bookingId: number) => {
     const b = bookings.find(b => b.id === bookingId);
-    setPayForm(f => ({
-      ...f,
-      bookingId,
-      amountPaid: b?.totalPrice ?? 0,
-    }));
+    setPayForm(f => ({ ...f, bookingId, amountPaid: b?.totalPrice ?? 0 }));
   };
 
   const handleRecordPayment = async (e: React.FormEvent) => {
@@ -203,10 +216,10 @@ export default function Sales() {
         notes:         payForm.notes || undefined,
       });
       setPayModalOpen(false);
+      toast.success("Payment recorded");
       fetchSales();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      setPayError(e?.response?.data?.error ?? "Payment recording failed");
+      setPayError(apiError(err, "Payment recording failed"));
     }
   };
 
@@ -230,10 +243,10 @@ export default function Sales() {
         notes:        refundForm.notes || undefined,
       });
       setRefundModalOpen(false);
+      toast.success("Refund issued");
       fetchSales();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      setRefundError(e?.response?.data?.error ?? "Refund failed");
+      setRefundError(apiError(err, "Refund failed"));
     }
   };
 
@@ -247,12 +260,13 @@ export default function Sales() {
       confirmLabel: "Void sale",
     });
     if (reason === null) return;
+
     try {
       await api.post(`/sales/${sale.id}/void`, { reason: reason || "No reason given" });
+      toast.success("Sale voided");
       fetchSales();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      toast.error(e?.response?.data?.error ?? "Void failed");
+      toast.error(apiError(err, "Void failed"));
     }
   };
 
@@ -263,19 +277,14 @@ export default function Sales() {
   return (
     <div className="p-4 md:p-6 space-y-6">
 
-      {/* ── Header ─────────────────────────────────────────────── */}
+      {/* Header */}
       <div className="flex items-center justify-between">
-        <h1 className="text-2xl font-bold">Sales & Revenue</h1>
-        <button
-          onClick={openPayModal}
-          className="bg-brand-600 text-white px-4 py-2 rounded hover:bg-brand-700 text-sm"
-        >
-          Record Payment
-        </button>
+        <h1 className="text-2xl font-bold">Sales &amp; Revenue</h1>
+        <Button onClick={openPayModal}>Record Payment</Button>
       </div>
 
-      {/* ── Date filter ────────────────────────────────────────── */}
-      <div className="flex flex-wrap items-center gap-3 bg-white border rounded px-4 py-3 w-fit max-w-full">
+      {/* Date filter */}
+      <div className="flex flex-wrap items-center gap-3 bg-white border border-gray-200 rounded-lg px-4 py-3 w-fit max-w-full">
         <span className="text-sm text-gray-500 font-medium">Period:</span>
         <input
           type="date"
@@ -292,44 +301,28 @@ export default function Sales() {
         />
       </div>
 
-      {/* ── Summary cards ──────────────────────────────────────── */}
+      {/* Summary cards */}
       {summary && (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <SummaryCard
-            label="Total Revenue"
-            value={formatCurrency(summary.totalRevenue)}
-            color="bg-brand-600"
-          />
-          <SummaryCard
-            label="Net Revenue"
-            value={formatCurrency(summary.netRevenue)}
-            color="bg-brand-700"
-          />
-          <SummaryCard
-            label="Refunded"
-            value={formatCurrency(summary.totalRefunded)}
-            color="bg-gray-500"
-          />
-          <SummaryCard
-            label="Transactions"
-            value={summary.totalTransactions}
-            color="bg-purple-600"
-          />
+          <SummaryCard label="Total Revenue" value={formatCurrency(summary.totalRevenue)} />
+          <SummaryCard label="Net Revenue"   value={formatCurrency(summary.netRevenue)} />
+          <SummaryCard label="Refunded"      value={formatCurrency(summary.totalRefunded)} />
+          <SummaryCard label="Transactions"  value={summary.totalTransactions} />
         </div>
       )}
 
-      {/* ── Revenue by payment method ───────────────────────────── */}
+      {/* Revenue by payment method */}
       {summary && Object.keys(summary.revenueByMethod).length > 0 && (
-        <div className="bg-white rounded shadow p-4">
-          <h2 className="text-sm font-semibold text-gray-500 mb-3 uppercase tracking-wide">
+        <div className="bg-white rounded-lg border border-gray-200 shadow-sm p-4">
+          <h2 className="text-xs font-semibold text-gray-500 mb-3 uppercase tracking-wide">
             Revenue by Payment Method
           </h2>
           <div className="flex gap-4 flex-wrap">
             {Object.entries(summary.revenueByMethod).map(([method, amount]) => (
               amount > 0 ? (
                 <div key={method} className="flex items-center gap-2">
-                  <div className={`w-3 h-3 rounded-full ${METHOD_COLORS[method] ?? "bg-gray-400"}`} />
-                  <span className="text-sm font-medium">{method}</span>
+                  <div className={`w-3 h-3 rounded-full ${METHOD_DOT[method] ?? "bg-gray-400"}`} />
+                  <span className="text-sm font-medium text-gray-800">{method}</span>
                   <span className="text-sm text-gray-600">{formatCurrency(amount)}</span>
                 </div>
               ) : null
@@ -338,90 +331,103 @@ export default function Sales() {
         </div>
       )}
 
-      {/* ── Sales table ────────────────────────────────────────── */}
+      {/* Search + filters + table */}
       <div>
-        <div className="bg-white rounded shadow overflow-x-auto">
-          <table className="w-full min-w-[720px] text-sm">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row">
+          <input
+            type="search"
+            className="w-full sm:max-w-sm border border-gray-300 p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+            placeholder="Search customer, notes or method…"
+            value={search}
+            onChange={e => { setSearch(e.target.value); pager.setPage(1); }}
+          />
+          <select
+            className="border border-gray-300 p-2 rounded text-sm bg-white"
+            value={statusFilter}
+            onChange={e => { setStatusFilter(e.target.value); pager.setPage(1); }}
+          >
+            <option value="All">All statuses</option>
+            <option value="Paid">Paid</option>
+            <option value="Refunded">Refunded</option>
+            <option value="Voided">Voided</option>
+          </select>
+          <select
+            className="border border-gray-300 p-2 rounded text-sm bg-white"
+            value={methodFilter}
+            onChange={e => { setMethodFilter(e.target.value); pager.setPage(1); }}
+          >
+            <option value="All">All methods</option>
+            {PAYMENT_METHODS.map(m => <option key={m} value={m}>{m}</option>)}
+          </select>
+        </div>
+
+        <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-x-auto">
+          <table className="w-full min-w-[760px] text-sm">
             <thead>
-              <tr className="bg-brand-50 border-b text-left">
-                <th className="py-3 px-4">Date & Time</th>
-                <th className="py-3 px-4">Booking</th>
-                <th className="py-3 px-4">Amount</th>
-                <th className="py-3 px-4">Method</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Notes</th>
-                <th className="py-3 px-4">Actions</th>
+              <tr className="bg-brand-50 border-b text-left text-gray-700">
+                <th className="py-3 px-4 font-semibold">Date &amp; Time</th>
+                <th className="py-3 px-4 font-semibold">Booking</th>
+                <th className="py-3 px-4 font-semibold">Amount</th>
+                <th className="py-3 px-4 font-semibold">Method</th>
+                <th className="py-3 px-4 font-semibold">Status</th>
+                <th className="py-3 px-4 font-semibold">Notes</th>
+                <th className="py-3 px-4 font-semibold text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
-              {pager.pageItems.map(sale => (
-                <tr
-                  key={sale.id}
-                  className={`border-b hover:bg-gray-50 ${
-                    sale.originalSaleId ? "opacity-70" : ""
-                  }`}
-                >
-                  <td className="py-3 px-4 text-gray-600">
-                    {formatDateTime(sale.paidAt)}
-                  </td>
-                  <td className="py-3 px-4">
-                    {sale.originalSaleId ? (
-                      <span className="text-orange-600 text-xs font-medium">
-                        ↩ Refund of Sale #{sale.originalSaleId}
-                      </span>
-                    ) : (
-                      <span className="text-gray-700">
-                        {bookingLabel(sale.bookingId)}
-                      </span>
-                    )}
-                  </td>
-                  <td className={`py-3 px-4 font-semibold whitespace-nowrap ${
-                    sale.amountPaid < 0 ? "text-red-600" : "text-gray-800"
-                  }`}>
-                    {formatCurrency(sale.amountPaid)}
-                  </td>
-                  <td className="py-3 px-4">
-                    <div className="flex items-center gap-1.5">
-                      <div className={`w-2 h-2 rounded-full ${METHOD_COLORS[sale.paymentMethod] ?? "bg-gray-400"}`} />
-                      {sale.paymentMethod}
-                    </div>
-                  </td>
-                  <td className="py-3 px-4">
-                    <span className={`text-xs px-2 py-1 rounded-full font-medium ${
-                      STATUS_CLASS[sale.status] ?? "bg-gray-100 text-gray-500"
-                    }`}>
-                      {sale.status}
-                    </span>
-                  </td>
-                  <td className="py-3 px-4 text-gray-500 text-xs max-w-[160px] truncate">
-                    {sale.notes ?? "—"}
-                  </td>
-                  <td className="py-3 px-4">
-                    <div className="flex gap-1">
-                      {sale.status === "Paid" && !sale.originalSaleId && (
-                        <>
-                          <button
-                            onClick={() => openRefundModal(sale)}
-                            className="border border-gray-300 bg-white text-gray-700 px-3 py-1.5 rounded text-xs font-medium hover:bg-gray-50"
-                          >
-                            Refund
-                          </button>
-                          <button
-                            onClick={() => handleVoid(sale)}
-                            className="border border-red-300 bg-white text-red-600 px-3 py-1.5 rounded text-xs font-medium hover:bg-red-50"
-                          >
-                            Void
-                          </button>
-                        </>
+              {pager.pageItems.map(sale => {
+                const canAct = sale.status === "Paid" && !sale.originalSaleId;
+                return (
+                  <tr
+                    key={sale.id}
+                    className={`border-b border-gray-100 hover:bg-gray-50 ${sale.originalSaleId ? "opacity-80" : ""}`}
+                  >
+                    <td className="py-3 px-4 text-gray-600 whitespace-nowrap">{formatDateTime(sale.paidAt)}</td>
+                    <td className="py-3 px-4">
+                      {sale.originalSaleId ? (
+                        <span className="text-orange-700 text-xs font-medium">
+                          Refund of Sale #{sale.originalSaleId}
+                        </span>
+                      ) : (
+                        <span className="text-gray-800">{bookingLabel(sale.bookingId)}</span>
                       )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
-              {sales.length === 0 && (
+                    </td>
+                    <td className={`py-3 px-4 font-semibold whitespace-nowrap ${
+                      sale.amountPaid < 0 ? "text-red-600" : "text-gray-900"
+                    }`}>
+                      {formatCurrency(sale.amountPaid)}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-1.5 text-gray-700">
+                        <div className={`w-2 h-2 rounded-full ${METHOD_DOT[sale.paymentMethod] ?? "bg-gray-400"}`} />
+                        {sale.paymentMethod}
+                      </div>
+                    </td>
+                    <td className="py-3 px-4">
+                      <Badge tone={STATUS_TONE[sale.status] ?? "gray"}>{sale.status}</Badge>
+                    </td>
+                    <td className="py-3 px-4 text-gray-500 text-xs max-w-[180px] truncate">
+                      {sale.notes ?? "—"}
+                    </td>
+                    <td className="py-3 px-4">
+                      <div className="flex justify-end">
+                        <ActionMenu
+                          items={[
+                            { label: "Issue refund", onClick: () => openRefundModal(sale), hidden: !canAct },
+                            { label: "Void sale",    onClick: () => handleVoid(sale),      hidden: !canAct, danger: true },
+                          ]}
+                        />
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+              {filtered.length === 0 && (
                 <tr>
                   <td colSpan={7} className="py-8 text-center text-gray-400">
-                    No sales in this period. Change the date range or record a payment.
+                    {sales.length === 0
+                      ? "No sales in this period. Change the date range or record a payment."
+                      : "No sales match your search."}
                   </td>
                 </tr>
               )}
@@ -432,206 +438,146 @@ export default function Sales() {
         <Pagination pager={pager} />
       </div>
 
-      {/* ── Record Payment Modal ────────────────────────────────── */}
-      {payModalOpen && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg p-6 w-full max-w-[460px] max-h-[90vh] overflow-y-auto shadow-xl">
-            <h2 className="text-xl font-bold mb-4">Record Payment</h2>
+      {/* Record payment modal */}
+      <Modal open={payModalOpen} onClose={() => setPayModalOpen(false)} title="Record Payment">
+        {payError && (
+          <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
+            {payError}
+          </div>
+        )}
 
-            {payError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2 rounded">
-                {payError}
-              </div>
-            )}
+        {unpaidBookings.length === 0 ? (
+          <div className="text-center py-6 text-gray-500">
+            <p className="text-sm">No confirmed bookings waiting for payment.</p>
+            <p className="text-xs mt-1 text-gray-400">Confirm a booking on the Bookings page first.</p>
+            <Button className="mt-4" variant="secondary" onClick={() => setPayModalOpen(false)}>Close</Button>
+          </div>
+        ) : (
+          <form onSubmit={handleRecordPayment} className="space-y-4">
+            <div>
+              <label className="block text-sm font-medium mb-1">Booking *</label>
+              <SearchSelect
+                placeholder="Search by customer or date…"
+                options={unpaidBookings.map(b => ({
+                  value: b.id,
+                  label: `${bookingLabel(b.id)} — ${formatCurrency(b.totalPrice)}`,
+                }))}
+                value={payForm.bookingId}
+                onChange={handleBookingSelect}
+              />
+              <p className="text-xs text-gray-400 mt-1">
+                Only confirmed bookings without a payment are shown.
+              </p>
+            </div>
 
-            {unpaidBookings.length === 0 ? (
-              <div className="text-center py-6 text-gray-400">
-                <p className="text-sm">No confirmed bookings waiting for payment.</p>
-                <p className="text-xs mt-1">
-                  Confirm a booking on the Bookings page first.
-                </p>
-                <button
-                  onClick={() => setPayModalOpen(false)}
-                  className="mt-4 px-4 py-2 rounded bg-gray-200 hover:bg-gray-300 text-sm"
-                >
-                  Close
-                </button>
-              </div>
-            ) : (
-              <form onSubmit={handleRecordPayment} className="space-y-4">
-                <div>
-                  <label className="block text-sm font-medium mb-1">
-                    Booking *
-                  </label>
-                  <select
-                    className="w-full border p-2 rounded text-sm"
-                    value={payForm.bookingId || ""}
-                    onChange={e => handleBookingSelect(Number(e.target.value))}
-                    required
-                  >
-                    <option value="">Select confirmed booking…</option>
-                    {unpaidBookings.map(b => (
-                      <option key={b.id} value={b.id}>
-                        {bookingLabel(b.id)} — {formatCurrency(b.totalPrice)}
-                      </option>
-                    ))}
-                  </select>
-                  <p className="text-xs text-gray-400 mt-1">
-                    Only Confirmed bookings without a payment are shown.
-                  </p>
-                </div>
+            <div>
+              <label className="block text-sm font-medium mb-1">Amount Paid (R) *</label>
+              <input
+                type="number"
+                min={0.01}
+                step={0.01}
+                className="w-full border p-2 rounded text-sm"
+                value={payForm.amountPaid || ""}
+                onChange={e => setPayForm({ ...payForm, amountPaid: Number(e.target.value) })}
+                required
+              />
+              <p className="text-xs text-gray-400 mt-1">Auto-filled from the booking price. Adjust if different.</p>
+            </div>
 
-                <div>
-                  <label className="block text-sm font-medium mb-1">
-                    Amount Paid (R) *
-                  </label>
-                  <input
-                    type="number"
-                    min={0.01}
-                    step={0.01}
-                    className="w-full border p-2 rounded text-sm"
-                    value={payForm.amountPaid || ""}
-                    onChange={e => setPayForm({ ...payForm, amountPaid: Number(e.target.value) })}
-                    required
-                  />
-                  <p className="text-xs text-gray-400 mt-1">
-                    Auto-filled from booking price — adjust if different.
-                  </p>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium mb-1">
-                    Payment Method *
-                  </label>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                    {PAYMENT_METHODS.map(method => (
-                      <button
-                        key={method}
-                        type="button"
-                        onClick={() => setPayForm({ ...payForm, paymentMethod: method })}
-                        className={`py-2 rounded border text-sm font-medium transition-colors ${
-                          payForm.paymentMethod === method
-                            ? "bg-black text-white border-black"
-                            : "border-gray-300 hover:bg-gray-50"
-                        }`}
-                      >
-                        {method}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium mb-1">
-                    Notes <span className="font-normal text-gray-400">(optional)</span>
-                  </label>
-                  <input
-                    className="w-full border p-2 rounded text-sm"
-                    value={payForm.notes}
-                    placeholder="e.g. Full payment received"
-                    onChange={e => setPayForm({ ...payForm, notes: e.target.value })}
-                  />
-                </div>
-
-                <div className="flex justify-end gap-2 pt-2">
+            <div>
+              <label className="block text-sm font-medium mb-1">Payment Method *</label>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                {PAYMENT_METHODS.map(method => (
                   <button
+                    key={method}
                     type="button"
-                    onClick={() => setPayModalOpen(false)}
-                    className="px-4 py-2 rounded bg-gray-200 hover:bg-gray-300 text-sm"
+                    onClick={() => setPayForm({ ...payForm, paymentMethod: method })}
+                    className={`py-2 rounded border text-sm font-medium transition-colors ${
+                      payForm.paymentMethod === method
+                        ? "bg-brand-600 text-white border-brand-600"
+                        : "border-gray-300 text-gray-700 hover:bg-gray-50"
+                    }`}
                   >
-                    Cancel
+                    {method}
                   </button>
-                  <button
-                    type="submit"
-                    className="px-4 py-2 rounded bg-brand-600 text-white hover:bg-brand-700 text-sm"
-                  >
-                    Record Payment
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
+                ))}
+              </div>
+            </div>
 
-      {/* ── Refund Modal ────────────────────────────────────────── */}
-      {refundModalOpen && refundSaleId && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg p-6 w-full max-w-[400px] max-h-[90vh] overflow-y-auto shadow-xl">
-            <h2 className="text-xl font-bold mb-1">Issue Refund</h2>
-            <p className="text-sm text-gray-500 mb-4">
-              Sale #{refundSaleId} — {bookingLabel(
-                sales.find(s => s.id === refundSaleId)?.bookingId ?? 0
-              )}
+            <div>
+              <label className="block text-sm font-medium mb-1">
+                Notes <span className="font-normal text-gray-400">(optional)</span>
+              </label>
+              <input
+                className="w-full border p-2 rounded text-sm"
+                value={payForm.notes}
+                placeholder="e.g. Full payment received"
+                onChange={e => setPayForm({ ...payForm, notes: e.target.value })}
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button variant="secondary" onClick={() => setPayModalOpen(false)}>Cancel</Button>
+              <Button type="submit">Record Payment</Button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Refund modal */}
+      <Modal open={refundModalOpen} onClose={() => setRefundModalOpen(false)} title="Issue Refund" maxWidth={420}>
+        <p className="text-sm text-gray-500 mb-4">
+          Sale #{refundSaleId} — {bookingLabel(sales.find(s => s.id === refundSaleId)?.bookingId ?? 0)}
+        </p>
+
+        {refundError && (
+          <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
+            {refundError}
+          </div>
+        )}
+
+        <form onSubmit={handleRefund} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium mb-1">Refund Amount (R) *</label>
+            <input
+              type="number"
+              min={0.01}
+              step={0.01}
+              className="w-full border p-2 rounded text-sm"
+              value={refundForm.refundAmount || ""}
+              onChange={e => setRefundForm({ ...refundForm, refundAmount: Number(e.target.value) })}
+              required
+            />
+            <p className="text-xs text-gray-400 mt-1">
+              Pre-filled with the full sale amount. Reduce it for a partial refund.
             </p>
-
-            {refundError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2 rounded">
-                {refundError}
-              </div>
-            )}
-
-            <form onSubmit={handleRefund} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Refund Amount (R) *
-                </label>
-                <input
-                  type="number"
-                  min={0.01}
-                  step={0.01}
-                  className="w-full border p-2 rounded text-sm"
-                  value={refundForm.refundAmount || ""}
-                  onChange={e => setRefundForm({ ...refundForm, refundAmount: Number(e.target.value) })}
-                  required
-                />
-                <p className="text-xs text-gray-400 mt-1">
-                  Pre-filled with the full sale amount. Reduce for partial refund.
-                </p>
-              </div>
-
-              <div>
-                <label className="block text-sm font-medium mb-1">
-                  Reason <span className="font-normal text-gray-400">(optional)</span>
-                </label>
-                <input
-                  className="w-full border p-2 rounded text-sm"
-                  value={refundForm.notes}
-                  placeholder="e.g. Customer unhappy with result"
-                  onChange={e => setRefundForm({ ...refundForm, notes: e.target.value })}
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setRefundModalOpen(false)}
-                  className="px-4 py-2 rounded bg-gray-200 hover:bg-gray-300 text-sm"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded bg-brand-600 text-white hover:bg-brand-700 text-sm"
-                >
-                  Issue Refund
-                </button>
-              </div>
-            </form>
           </div>
-        </div>
-      )}
+
+          <div>
+            <label className="block text-sm font-medium mb-1">
+              Reason <span className="font-normal text-gray-400">(optional)</span>
+            </label>
+            <input
+              className="w-full border p-2 rounded text-sm"
+              value={refundForm.notes}
+              placeholder="e.g. Customer unhappy with result"
+              onChange={e => setRefundForm({ ...refundForm, notes: e.target.value })}
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setRefundModalOpen(false)}>Cancel</Button>
+            <Button type="submit">Issue Refund</Button>
+          </div>
+        </form>
+      </Modal>
     </div>
   );
 }
 
 // ── Summary card ──────────────────────────────────────────────────
 
-function SummaryCard({ label, value }: {
-  label: string;
-  value: string | number;
-  color?: string;
-}) {
+function SummaryCard({ label, value }: { label: string; value: string | number }) {
   return (
     <div className="bg-white border border-gray-200 border-l-4 border-l-brand-600 rounded-lg p-5 shadow-sm">
       <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{label}</p>

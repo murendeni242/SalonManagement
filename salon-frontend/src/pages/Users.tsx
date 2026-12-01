@@ -1,16 +1,17 @@
-// - List all user accounts with role, status, last login (paginated)
-// - Create account → system generates password → shown ONCE in a modal
-// - Reset password → new password shown ONCE
-// - Deactivate / Reactivate account
-// - Delete account (with confirmation)
-// - Role badge colours
-
-import toast from "react-hot-toast";
-import { useConfirm } from "../components/useConfirm";
+// User accounts: search + filters + pagination
+// - Create account → generated password shown ONCE
+// - Reset password, deactivate / reactivate, delete via the ⋯ menu
 import { useEffect, useState, useCallback } from "react";
+import toast from "react-hot-toast";
 import api from "../api/axios";
 import { usePagination } from "../hooks/usePagination";
 import Pagination from "../components/Pagination";
+import Button from "../components/Button";
+import Badge from "../components/Badge";
+import type { BadgeTone } from "../components/Badge";
+import Modal from "../components/Modal";
+import ActionMenu from "../components/ActionMenu";
+import { useConfirm } from "../components/useConfirm";
 
 // ── Types ──────────────────────────────────────────────────────────
 
@@ -34,18 +35,26 @@ function formatDateTime(iso: string | null): string {
   });
 }
 
-const ROLE_CLASS: Record<string, string> = {
-  Owner:     "bg-purple-100 text-purple-800",
-  Reception: "bg-blue-100 text-blue-800",
-  Staff:     "bg-gray-100 text-gray-600",
+const ROLE_TONE: Record<string, BadgeTone> = {
+  Owner:     "purple",
+  Reception: "blue",
+  Staff:     "gray",
 };
+
+const apiError = (err: unknown, fallback: string) =>
+  (err as { response?: { data?: { error?: string } } })?.response?.data?.error ?? fallback;
 
 // ── Main component ─────────────────────────────────────────────────
 
 export default function Users() {
   const confirm = useConfirm();
+
   const [users,   setUsers]   = useState<SystemUser[]>([]);
   const [loading, setLoading] = useState(true);
+
+  const [search,       setSearch]       = useState("");
+  const [roleFilter,   setRoleFilter]   = useState("All");
+  const [statusFilter, setStatusFilter] = useState("All");
 
   // Create modal
   const [createOpen,  setCreateOpen]  = useState(false);
@@ -53,12 +62,19 @@ export default function Users() {
   const [createForm,  setCreateForm]  = useState({ email: "", role: "Reception" });
 
   // Credential reveal modal (shown after create or reset)
-  const [credModalOpen,     setCredModalOpen]     = useState(false);
-  const [credEmail,         setCredEmail]         = useState("");
-  const [credPassword,      setCredPassword]      = useState("");
-  const [credCopied,        setCredCopied]        = useState(false);
+  const [credModalOpen, setCredModalOpen] = useState(false);
+  const [credEmail,     setCredEmail]     = useState("");
+  const [credPassword,  setCredPassword]  = useState("");
+  const [credCopied,    setCredCopied]    = useState(false);
 
-  const pager = usePagination(users, 10);
+  // Search + filters first, then pagination (must stay above "if (loading) return")
+  const filtered = users.filter(u => {
+    if (roleFilter !== "All" && u.role !== roleFilter) return false;
+    if (statusFilter !== "All" && u.status !== statusFilter) return false;
+    const q = search.trim().toLowerCase();
+    return !q || u.email.toLowerCase().includes(q);
+  });
+  const pager = usePagination(filtered, 10);
 
   // ── Fetch ────────────────────────────────────────────────────────
 
@@ -95,29 +111,31 @@ export default function Users() {
       setCredCopied(false);
       setCredModalOpen(true);
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      setCreateError(e?.response?.data?.error ?? "Failed to create user");
+      setCreateError(apiError(err, "Failed to create user"));
     }
   };
 
   // ── Reset password ───────────────────────────────────────────────
 
   const handleResetPassword = async (user: SystemUser) => {
-    if (!await confirm(`Reset password for ${user.email}? A new password will be generated.`)) return;
+    const ok = await confirm({
+      title: "Reset password",
+      message: `Reset the password for ${user.email}? A new temporary password will be generated and the old one stops working.`,
+      confirmLabel: "Reset password",
+      danger: false,
+    });
+    if (!ok) return;
 
     try {
       const res = await api.post<{ generatedPassword: string }>(
         `/users/${user.id}/reset-password`
       );
-
-      // Show the new credentials
       setCredEmail(user.email);
       setCredPassword(res.data.generatedPassword);
       setCredCopied(false);
       setCredModalOpen(true);
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      toast.error(e?.response?.data?.error ?? "Password reset failed");
+      toast.error(apiError(err, "Password reset failed"));
     }
   };
 
@@ -125,32 +143,44 @@ export default function Users() {
 
   const handleToggleStatus = async (user: SystemUser) => {
     const newStatus = user.status === "Active" ? "Inactive" : "Active";
-    const verb      = newStatus === "Inactive" ? "deactivate" : "reactivate";
+    const deactivating = newStatus === "Inactive";
 
-    if (!await confirm(`Are you sure you want to ${verb} ${user.email}?`)) return;
+    const ok = await confirm({
+      title: deactivating ? "Deactivate account" : "Reactivate account",
+      message: deactivating
+        ? `Deactivate ${user.email}? They will no longer be able to log in.`
+        : `Reactivate ${user.email}? They will be able to log in again.`,
+      confirmLabel: deactivating ? "Deactivate" : "Reactivate",
+      danger: deactivating,
+    });
+    if (!ok) return;
 
     try {
       await api.patch(`/users/${user.id}/status`, { status: newStatus });
+      toast.success(deactivating ? "Account deactivated" : "Account reactivated");
       fetchUsers();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      toast.error(e?.response?.data?.error ?? "Status update failed");
+      toast.error(apiError(err, "Status update failed"));
     }
   };
 
   // ── Delete ───────────────────────────────────────────────────────
 
   const handleDelete = async (user: SystemUser) => {
-    if (!await confirm(
-      `Permanently delete ${user.email}?\n\nThis cannot be undone. Their booking history will be kept.`
-    )) return;
+    const ok = await confirm({
+      title: "Delete account",
+      message: `Permanently delete ${user.email}?\n\nThis cannot be undone. Their booking history will be kept.`,
+      confirmLabel: "Delete",
+      danger: true,
+    });
+    if (!ok) return;
 
     try {
       await api.delete(`/users/${user.id}`);
+      toast.success("Account deleted");
       fetchUsers();
     } catch (err: unknown) {
-      const e = err as { response?: { data?: { error?: string } } };
-      toast.error(e?.response?.data?.error ?? "Delete failed");
+      toast.error(apiError(err, "Delete failed"));
     }
   };
 
@@ -169,121 +199,111 @@ export default function Users() {
   if (loading) return <div className="p-4 md:p-6 text-gray-500">Loading users…</div>;
 
   return (
-    <div className="p-4 md:p-6 space-y-6">
+    <div className="p-4 md:p-6 space-y-4">
 
       {/* Header */}
       <div className="flex items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold">User Accounts</h1>
-          <p className="text-sm text-gray-500 mt-0.5">
-            Manage who can log in to this system.
-          </p>
+          <p className="text-sm text-gray-500 mt-0.5">Manage who can log in to this system.</p>
         </div>
-        <button
+        <Button
+          className="flex-shrink-0"
           onClick={() => {
             setCreateForm({ email: "", role: "Reception" });
             setCreateError(null);
             setCreateOpen(true);
           }}
-          className="bg-brand-600 text-white px-4 py-2 rounded hover:bg-brand-700 text-sm flex-shrink-0"
         >
           Create Account
-        </button>
+        </Button>
+      </div>
+
+      {/* Search + filters */}
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <input
+          type="search"
+          className="w-full sm:max-w-sm border border-gray-300 p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-brand-500"
+          placeholder="Search by email…"
+          value={search}
+          onChange={e => { setSearch(e.target.value); pager.setPage(1); }}
+        />
+        <select
+          className="border border-gray-300 p-2 rounded text-sm bg-white"
+          value={roleFilter}
+          onChange={e => { setRoleFilter(e.target.value); pager.setPage(1); }}
+        >
+          <option value="All">All roles</option>
+          <option value="Owner">Owner</option>
+          <option value="Reception">Reception</option>
+          <option value="Staff">Staff</option>
+        </select>
+        <select
+          className="border border-gray-300 p-2 rounded text-sm bg-white"
+          value={statusFilter}
+          onChange={e => { setStatusFilter(e.target.value); pager.setPage(1); }}
+        >
+          <option value="All">All statuses</option>
+          <option value="Active">Active</option>
+          <option value="Inactive">Inactive</option>
+        </select>
       </div>
 
       {/* Users table */}
       <div>
-        <div className="bg-white rounded shadow overflow-x-auto">
+        <div className="bg-white rounded-lg border border-gray-200 shadow-sm overflow-x-auto">
           <table className="w-full min-w-[720px] text-sm">
             <thead>
-              <tr className="bg-brand-50 border-b text-left">
-                <th className="py-3 px-4">Email</th>
-                <th className="py-3 px-4">Role</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Last Login</th>
-                <th className="py-3 px-4">Created</th>
-                <th className="py-3 px-4">Actions</th>
+              <tr className="bg-brand-50 border-b text-left text-gray-700">
+                <th className="py-3 px-4 font-semibold">Email</th>
+                <th className="py-3 px-4 font-semibold">Role</th>
+                <th className="py-3 px-4 font-semibold">Status</th>
+                <th className="py-3 px-4 font-semibold">Last Login</th>
+                <th className="py-3 px-4 font-semibold">Created</th>
+                <th className="py-3 px-4 font-semibold text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {pager.pageItems.map(user => (
                 <tr
                   key={user.id}
-                  className={`border-b ${user.status === "Inactive" ? "opacity-60" : "hover:bg-gray-50"}`}
+                  className={`border-b border-gray-100 ${user.status === "Inactive" ? "opacity-60" : "hover:bg-gray-50"}`}
                 >
                   <td className="py-3 px-4">
-                    <div>
-                      <span className="font-medium">{user.email}</span>
-                      {user.mustChangePassword && (
-                        <span className="ml-2 text-xs bg-amber-100 text-amber-800 px-1.5 py-0.5 rounded">
-                          Must change password
-                        </span>
-                      )}
-                    </div>
+                    <span className="font-medium text-gray-900">{user.email}</span>
+                    {user.mustChangePassword && (
+                      <span className="ml-2 align-middle"><Badge tone="yellow">Must change password</Badge></span>
+                    )}
                   </td>
-
+                  <td className="py-3 px-4"><Badge tone={ROLE_TONE[user.role] ?? "gray"}>{user.role}</Badge></td>
                   <td className="py-3 px-4">
-                    <span className={`text-xs px-2 py-1 rounded-full font-medium ${
-                      ROLE_CLASS[user.role] ?? "bg-gray-100 text-gray-600"
-                    }`}>
-                      {user.role}
-                    </span>
+                    <Badge tone={user.status === "Active" ? "green" : "red"}>{user.status}</Badge>
                   </td>
-
+                  <td className="py-3 px-4 text-gray-600 whitespace-nowrap">{formatDateTime(user.lastLoginAt)}</td>
+                  <td className="py-3 px-4 text-gray-600 whitespace-nowrap">{formatDateTime(user.createdAt)}</td>
                   <td className="py-3 px-4">
-                    <span className={`text-xs px-2 py-1 rounded-full font-medium ${
-                      user.status === "Active"
-                        ? "bg-green-100 text-green-800"
-                        : "bg-red-100 text-red-600"
-                    }`}>
-                      {user.status}
-                    </span>
-                  </td>
-
-                  <td className="py-3 px-4 text-gray-500">
-                    {formatDateTime(user.lastLoginAt)}
-                  </td>
-
-                  <td className="py-3 px-4 text-gray-500">
-                    {formatDateTime(user.createdAt)}
-                  </td>
-
-                  <td className="py-3 px-4">
-                    <div className="flex gap-1 flex-wrap">
-                      <button
-                        onClick={() => handleResetPassword(user)}
-                        className="bg-brand-600 text-white px-2 py-1 rounded text-xs hover:bg-brand-700"
-                        title="Generate a new password"
-                      >
-                        Reset Password
-                      </button>
-
-                      <button
-                        onClick={() => handleToggleStatus(user)}
-                        className={`px-2 py-1 rounded text-xs text-white ${
-                          user.status === "Active"
-                            ? "bg-gray-500 hover:bg-gray-600"
-                            : "bg-brand-600 hover:bg-brand-700"
-                        }`}
-                      >
-                        {user.status === "Active" ? "Deactivate" : "Reactivate"}
-                      </button>
-
-                      <button
-                        onClick={() => handleDelete(user)}
-                        className="bg-red-500 text-white px-2 py-1 rounded text-xs hover:bg-red-600"
-                      >
-                        Delete
-                      </button>
+                    <div className="flex justify-end">
+                      <ActionMenu
+                        items={[
+                          { label: "Reset password", onClick: () => handleResetPassword(user) },
+                          {
+                            label: user.status === "Active" ? "Deactivate" : "Reactivate",
+                            onClick: () => handleToggleStatus(user),
+                          },
+                          { label: "Delete", onClick: () => handleDelete(user), danger: true },
+                        ]}
+                      />
                     </div>
                   </td>
                 </tr>
               ))}
 
-              {users.length === 0 && (
+              {filtered.length === 0 && (
                 <tr>
                   <td colSpan={6} className="py-8 text-center text-gray-400">
-                    No user accounts yet. Click "Create Account" to add one.
+                    {users.length === 0
+                      ? 'No user accounts yet. Click "Create Account" to add one.'
+                      : "No accounts match your search."}
                   </td>
                 </tr>
               )}
@@ -294,135 +314,93 @@ export default function Users() {
         <Pagination pager={pager} />
       </div>
 
-      {/* ── Create Account Modal ─────────────────────────────────── */}
-      {createOpen && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg p-6 w-full max-w-[420px] max-h-[90vh] overflow-y-auto shadow-xl">
-            <h2 className="text-xl font-bold mb-1">Create User Account</h2>
-            <p className="text-sm text-gray-500 mb-4">
-              A secure password will be generated automatically. You'll see it once to share with the new user.
-            </p>
+      {/* Create account modal */}
+      <Modal open={createOpen} onClose={() => setCreateOpen(false)} title="Create User Account" maxWidth={420}>
+        <p className="text-sm text-gray-500 mb-4">
+          A secure password will be generated automatically. You'll see it once to share with the new user.
+        </p>
 
-            {createError && (
-              <div className="mb-4 bg-red-50 border border-red-200 text-red-800 text-sm px-3 py-2 rounded">
-                {createError}
-              </div>
-            )}
+        {createError && (
+          <div className="mb-4 bg-red-50 border border-red-200 text-red-700 text-sm px-3 py-2 rounded">
+            {createError}
+          </div>
+        )}
 
-            <form onSubmit={handleCreate} className="space-y-4">
-              <div>
-                <label className="block text-sm font-medium mb-1">Email Address *</label>
-                <input
-                  type="email"
-                  className="w-full border p-2 rounded text-sm"
-                  value={createForm.email}
-                  onChange={e => setCreateForm({ ...createForm, email: e.target.value })}
-                  placeholder="staff@yoursalon.co.za"
-                  required
-                />
-              </div>
+        <form onSubmit={handleCreate} className="space-y-4">
+          <div>
+            <label className="block text-sm font-medium mb-1">Email Address *</label>
+            <input
+              type="email"
+              className="w-full border p-2 rounded text-sm"
+              value={createForm.email}
+              onChange={e => setCreateForm({ ...createForm, email: e.target.value })}
+              placeholder="staff@yoursalon.co.za"
+              required
+            />
+          </div>
 
-              <div>
-                <label className="block text-sm font-medium mb-2">System Role *</label>
-                <div className="grid grid-cols-3 gap-2">
-                  {["Owner", "Reception", "Staff"].map(role => (
-                    <button
-                      key={role}
-                      type="button"
-                      onClick={() => setCreateForm({ ...createForm, role })}
-                      className={`py-2 rounded border text-sm font-medium transition-colors ${
-                        createForm.role === role
-                          ? "bg-black text-white border-black"
-                          : "border-gray-300 hover:bg-gray-50"
-                      }`}
-                    >
-                      {role}
-                    </button>
-                  ))}
-                </div>
-                <p className="text-xs text-gray-400 mt-2">
-                  <strong>Owner</strong> — full access.{" "}
-                  <strong>Reception</strong> — bookings + customers.{" "}
-                  <strong>Staff</strong> — own schedule only.
-                </p>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
+          <div>
+            <label className="block text-sm font-medium mb-2">System Role *</label>
+            <div className="grid grid-cols-3 gap-2">
+              {["Owner", "Reception", "Staff"].map(role => (
                 <button
+                  key={role}
                   type="button"
-                  onClick={() => setCreateOpen(false)}
-                  className="px-4 py-2 rounded bg-gray-200 hover:bg-gray-300 text-sm"
+                  onClick={() => setCreateForm({ ...createForm, role })}
+                  className={`py-2 rounded border text-sm font-medium transition-colors ${
+                    createForm.role === role
+                      ? "bg-brand-600 text-white border-brand-600"
+                      : "border-gray-300 text-gray-700 hover:bg-gray-50"
+                  }`}
                 >
-                  Cancel
+                  {role}
                 </button>
-                <button
-                  type="submit"
-                  className="px-4 py-2 rounded bg-brand-600 text-white hover:bg-brand-700 text-sm"
-                >
-                  Create Account
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-
-      {/* ── Credentials Modal (shown ONCE after create or reset) ──── */}
-      {credModalOpen && (
-        <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-lg p-6 w-full max-w-[440px] max-h-[90vh] overflow-y-auto shadow-2xl">
-
-            {/* Warning header */}
-            <div className="bg-amber-50 border border-amber-300 rounded-lg px-4 py-3 mb-5">
-              <p className="text-amber-800 font-semibold text-sm">
-                ⚠ Save these credentials now
-              </p>
-              <p className="text-amber-800 text-xs mt-0.5">
-                This password will not be shown again. Share it with the user directly.
-              </p>
+              ))}
             </div>
-
-            <h2 className="text-lg font-bold mb-4">New Login Credentials</h2>
-
-            {/* Credential display */}
-            <div className="bg-gray-50 rounded-lg border p-4 space-y-3 font-mono text-sm mb-5">
-              <div>
-                <span className="text-gray-400 text-xs block mb-0.5">Email</span>
-                <span className="font-semibold text-gray-800 break-all">{credEmail}</span>
-              </div>
-              <div className="border-t pt-3">
-                <span className="text-gray-400 text-xs block mb-0.5">Temporary Password</span>
-                <span className="font-bold text-lg tracking-wider text-gray-900 break-all">
-                  {credPassword}
-                </span>
-              </div>
-            </div>
-
-            <p className="text-xs text-gray-500 mb-4">
-              The user will be prompted to change their password when they first log in.
+            <p className="text-xs text-gray-500 mt-2">
+              <strong>Owner</strong>: full access. <strong>Reception</strong>: bookings and customers.{" "}
+              <strong>Staff</strong>: own schedule only.
             </p>
+          </div>
 
-            <div className="flex gap-2">
-              <button
-                onClick={copyCredentials}
-                className={`flex-1 py-2 rounded text-sm font-medium transition-colors ${
-                  credCopied
-                    ? "bg-brand-600 text-white"
-                    : "bg-gray-800 text-white hover:bg-gray-700"
-                }`}
-              >
-                {credCopied ? "✓ Copied!" : "Copy to Clipboard"}
-              </button>
-              <button
-                onClick={() => setCredModalOpen(false)}
-                className="flex-1 py-2 rounded text-sm font-medium bg-gray-200 hover:bg-gray-300"
-              >
-                Done
-              </button>
-            </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button variant="secondary" onClick={() => setCreateOpen(false)}>Cancel</Button>
+            <Button type="submit">Create Account</Button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Credentials modal (shown ONCE after create or reset) */}
+      <Modal open={credModalOpen} onClose={() => setCredModalOpen(false)} title="New Login Credentials" maxWidth={440}>
+        <div className="bg-amber-50 border border-amber-300 rounded-lg px-4 py-3 mb-4">
+          <p className="text-amber-800 font-semibold text-sm">Save these credentials now</p>
+          <p className="text-amber-700 text-xs mt-0.5">
+            This password will not be shown again. Share it with the user directly.
+          </p>
+        </div>
+
+        <div className="bg-gray-50 rounded-lg border p-4 space-y-3 font-mono text-sm mb-4">
+          <div>
+            <span className="text-gray-400 text-xs block mb-0.5">Email</span>
+            <span className="font-semibold text-gray-800 break-all">{credEmail}</span>
+          </div>
+          <div className="border-t pt-3">
+            <span className="text-gray-400 text-xs block mb-0.5">Temporary Password</span>
+            <span className="font-bold text-lg tracking-wider text-gray-900 break-all">{credPassword}</span>
           </div>
         </div>
-      )}
+
+        <p className="text-xs text-gray-500 mb-4">
+          The user will be asked to change their password when they first log in.
+        </p>
+
+        <div className="flex gap-2">
+          <Button className="flex-1" variant={credCopied ? "primary" : "secondary"} onClick={copyCredentials}>
+            {credCopied ? "Copied" : "Copy to clipboard"}
+          </Button>
+          <Button className="flex-1" onClick={() => setCredModalOpen(false)}>Done</Button>
+        </div>
+      </Modal>
     </div>
   );
 }
