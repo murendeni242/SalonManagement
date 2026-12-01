@@ -1,7 +1,7 @@
-export const formatDate = (iso: string): string =>
-  new Date(iso).toLocaleDateString("en-ZA", {
-    day: "numeric", month: "short", year: "numeric",
-  });
+export const formatDate = (iso: string | null): string =>
+  iso
+    ? new Date(iso).toLocaleDateString("en-ZA", { day: "numeric", month: "short", year: "numeric" })
+    : "—";
 
 export const formatTime = (time: string): string => time.substring(0, 5);
 
