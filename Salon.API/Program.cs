@@ -118,9 +118,13 @@ builder.Services.AddScoped<DeleteUserHandler>();
 builder.Services.AddScoped<GetDashboardAnalyticsHandler>();
 
 // -----------------------------
-// 5️⃣ Configure JWT Authentication
+// Configure JWT Authentication
 // -----------------------------
-var jwtKey = builder.Configuration["Jwt:Key"];
+var jwtKey = builder.Configuration["Jwt:Key"]
+    ?? throw new InvalidOperationException(
+        "Jwt:Key is not configured. Set it with user-secrets locally or the Jwt__Key app setting in Azure.");
+if (jwtKey.Length < 32)
+    throw new InvalidOperationException("Jwt:Key must be at least 32 characters long.");
 var jwtIssuer = builder.Configuration["Jwt:Issuer"];
 var jwtAudience = builder.Configuration["Jwt:Audience"];
 
